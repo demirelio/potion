@@ -1,13 +1,13 @@
 --- a/main.js
 +++ b/main.js
-@@ -56,3 +56,5 @@
-       const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
--      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
-+      const inTab = panes().filter(p => p.tab === c.id);
+@@ -206,3 +206,5 @@
+       const program = lead?.program;
+-      const name = label(c, lead);
++      const inTab = allPanes.filter(p => p.tab === c.id);
 +      const markdown = inTab.length > 0 && inTab.every(p => p.mod === "potion");
-+      const name = /^tb\d+$/.test(c.name) ? markdown ? "Markdown" : program?.name ?? "Terminal" : c.name;
-       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
-@@ -67,2 +69,3 @@
++      const name = markdown && !c.named ? "Markdown" : label(c, lead);
+       const programSheet = c.active && sheetColor;
+@@ -222,2 +224,3 @@
          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-+        .when(markdown, el => el.child(image("mods/potion/file-markdown.svg").size(14)))
-         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
++        .when(markdown, el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6).child(image("mods/potion/file-markdown.svg").size(14))))
+         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)

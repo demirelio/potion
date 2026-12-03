@@ -36,8 +36,8 @@ The package holds:
 ## Requirements
 
 - **Herdr 0.1.16.** The mod reads the selection of its text fields, which Herdr 0.1.16 added. Cmd+click in a terminal
-  needs Herdr 0.1.17, which hands those clicks to mods. The file-panel patch is made against Herdr 0.1.20's `files`
-  mod, the other patches against Herdr 0.1.12's shipped mods.
+  needs Herdr 0.1.17, which hands those clicks to mods. The patches are made against the mods Herdr 0.1.20 ships:
+  `files`, `sheet-tabs`, `sheet-pane` and `new-menu`.
 - **Node.js**, for two things `install.sh` does. It merges the keys into your `keys.json` with `node`; without it
   the script leaves that file alone, and the two keys of `keys.json` have to be added by hand. The diagram renderer
   needs Node.js 22.12 or newer; without it the mod works and a diagram shows as a code block. Running the tests
