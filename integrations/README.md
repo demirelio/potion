@@ -8,21 +8,25 @@ them: the mod takes it on any layout of your own.
 
 | Folder | Changes | What you get |
 |---|---|---|
-| [`tabs/`](tabs/) | clone of the shipped `tabs` mod | A tab whose panes are all Markdown shows the Markdown icon and is named "Markdown" until it has a name |
+| [`tabs/`](tabs/) | clone of the shipped `sheet-tabs` (tab bar) mod | A tab whose panes are all Markdown shows the Markdown icon and is named "Markdown" until it has a name |
 | [`files/`](files/) | clone of the shipped `files` mod | A click on a `.md` file opens it beside the focused pane, shift+click in a tab of its own, right-click offers "Open as new tab" |
-| [`pane-header/`](pane-header/) | clone of the shipped `pane` (pane header) mod | The pane header shows a Markdown pane's file icon and name, and the Markdown toggle |
-| [`new-menu/`](new-menu/) | clone of the shipped `new-menu` mod, and a one-line change to the `tabs` clone | A Markdown row in the `+` menu (key `m`) |
+| [`pane-header/`](pane-header/) | clone of the shipped `sheet-pane` (pane header) mod | The pane header shows a Markdown pane's file icon and name, and the Markdown toggle |
+| [`new-menu/`](new-menu/) | clone of the shipped `new-menu` mod, and a one-line change to the `sheet-tabs` clone | A Markdown row in the `+` menu (key `m`) |
 
 ## How to apply a patch
 
 Herdr's own mods are read-only: it replaces them on every start. A patch therefore goes onto a clone, which is
-yours and is never updated. The `files` patch is made against the mod shipped with **Herdr 0.1.20**, the others
-against **Herdr 0.1.12**'s, and the folders below name the clone each one expects.
+yours and is never updated. The patches are made against the mods shipped with **Herdr 0.1.20**, the ones its
+own layout draws with (`sheet-tabs` for the tab bar, `sheet-pane` for the pane headers since 0.1.19), and the
+folders below name the clone each one expects.
 
 ```sh
-herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'
+herdr-app do mod.clone '{"name":"sheet-tabs","as":"my-tabs"}'
 patch -p1 -d ~/.config/herdr-app/mods/my-tabs < integrations/tabs/tabs.patch
 ```
+
+`mod.clone` refuses a name that is taken: a clone made for an earlier Herdr (a `my-tabs` cloned from `tabs`, say)
+has to be renamed or removed first.
 
 `-d` is the clone's folder and the patch edits its `main.js`, so run `patch` from the root of this package (or
 give the path to the `.patch` file). A clone rewrites its own `mods/<name>/` asset paths, which the patches

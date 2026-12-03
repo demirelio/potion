@@ -379,13 +379,12 @@ press on one goes no further, so the text under it keeps its selection.
   cmd-b, cmd-i, cmd-u, cmd-shift-x, cmd-shift-c, cmd-shift-h, cmd-k, cmd-alt-m, cmd-z, cmd-shift-z, and backspace,
   left, right and escape where the field gives them away. Cmd+S and Cmd+E come from the root's key-down.
 - **Shipped mods it relies on.** None. Optional patches in `integrations/`, each applied to a clone made with
-  `herdr-app do mod.clone` and pointed at by the layout, `files/` made against Herdr 0.1.20's shipped mod and the
-  others against Herdr 0.1.12's: `tabs/`
-  (`my-tabs`: a tab of Markdown panes shows the Markdown icon and is called "Markdown" until named), `files/`
-  (`my-files`: a click on a markdown file opens it beside, Shift+click in a tab, a right-click the Open as new tab
-  popup), `pane-header/` (`my-pane`: a Markdown pane's header shows its file name and the Markdown toggle, through
-  `potion.heads` and `potion.toggle`), `new-menu/` (`my-new-menu`, and a one-line change to `my-tabs`: a Markdown row
-  in the `+` menu, key `m`).
+  `herdr-app do mod.clone` and pointed at by the layout, made against Herdr 0.1.20's shipped mods: `tabs/`
+  (`my-tabs`, of `sheet-tabs`: a tab of Markdown panes shows the Markdown icon and is called "Markdown" until named),
+  `files/` (`my-files`: a click on a markdown file opens it beside, Shift+click in a tab, a right-click the Open as new
+  tab popup), `pane-header/` (`my-pane`, of `sheet-pane`: a Markdown pane's header shows its file name and the
+  Markdown toggle, through `potion.heads` and `potion.toggle`), `new-menu/` (`my-new-menu`, and a one-line change to
+  `my-tabs`: a Markdown row in the `+` menu, key `m`).
 - **`herdr` functions.** `props`, `theme`, `settings` (`zoom`, `font_family`), `home`, `appHome`, `window`
   (`platform`), `focused`, `panes`, `spaces`, `machines`, `layout`, `shared`, `setShared`, `exec` (with `cwd` and
   `on`), `readTextFile` (with `on`), `writeTextFile(path, text, expected)`, `watchFolder`, `nextCommand`, `notify`,
