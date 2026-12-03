@@ -3,7 +3,8 @@
 The Markdown mod works on its own: it shows whatever file it is given, and `../install.sh` gives it its keys
 (`cmd-m`, `cmd-shift-m`). These integrations are optional: more ways to open a file (the `+` menu, a click in a
 file panel), and the Markdown icon and name in the tab bar and the pane header. Install the mod first
-(`../install.sh`), then add the integrations you want.
+(`../install.sh`), then add the integrations you want. A Cmd+click on a markdown path in a terminal needs none of
+them: the mod takes it on any layout of your own.
 
 | Folder | Changes | What you get |
 |---|---|---|
@@ -15,8 +16,8 @@ file panel), and the Markdown icon and name in the tab bar and the pane header. 
 ## How to apply a patch
 
 Herdr's own mods are read-only: it replaces them on every start. A patch therefore goes onto a clone, which is
-yours and is never updated. The patches are made against the mods shipped with **Herdr 0.1.12**, and the
-folders below name the clone each one expects.
+yours and is never updated. The `files` patch is made against the mod shipped with **Herdr 0.1.20**, the others
+against **Herdr 0.1.12**'s, and the folders below name the clone each one expects.
 
 ```sh
 herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'

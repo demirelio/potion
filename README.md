@@ -54,6 +54,10 @@ Cmd+M lists the markdown files of the folder you are working in, recent ones fir
 Cmd+Shift+M opens the file in your current tab instead of a new one. Each file opened there goes to the tab's newest
 corner, so your first pane keeps half the tab and the rest spiral in beside it, instead of squeezing into one row.
 
+Cmd+click a markdown path in a terminal, on this computer or another machine, and it opens the same way, beside that
+terminal. Herdr hands clicks to a mod only on a layout of your own: on its shipped one, run
+`herdr-app do layout.clone '{"name":"main","as":"my-main"}'` once.
+
 ![The Cmd+M file picker: a search field, the New note row above the list of notes, one note highlighted, and the folder as a chip](docs/media/picker.png)
 
 ### Format from the selection
@@ -131,9 +135,9 @@ blocks, not as one lump of text.
 ./install.sh --replace-keys  # take over cmd-m and cmd-shift-m if you bound them to something else
 ```
 
-You need Herdr 0.1.16 and Node.js (22.12 or newer for diagrams). The diagram renderer downloads about 650 MB the first
-time (mermaid-cli and a headless Chrome); without it, diagrams show as code blocks. Herdr picks the mod up right away,
-with no restart.
+You need Herdr 0.1.16 (0.1.17 for Cmd+click in terminals) and Node.js (22.12 or newer for diagrams). The diagram
+renderer downloads about 650 MB the first time (mermaid-cli and a headless Chrome); without it, diagrams show as code
+blocks. Herdr picks the mod up right away, with no restart.
 
 ## Keys
 
