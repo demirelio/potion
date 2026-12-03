@@ -1,6 +1,6 @@
 # files
 
-Changes the **`files`** mod (the file browser panel) of Herdr 0.1.12. Clone it as `my-files`.
+Changes the **`files`** mod (the file browser panel) of Herdr 0.1.20. Clone it as `my-files`.
 
 ## What it does
 

@@ -1,10 +1,12 @@
 --- a/main.js
 +++ b/main.js
-@@ -3,7 +3,10 @@
+@@ -3,3 +3,3 @@
  import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
--import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window } from "herdr";
-+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, shared, setShared, run, openOverlay } from "herdr";
- 
+-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
++import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, shared, setShared, run, openOverlay } from "herdr";
+
+@@ -49,5 +49,8 @@
+
 -function location() {
 +// A mod pane (a Markdown pane) has no folder of its own: while one is focused in the space the panel already shows
 +// (`context`, the panel's current one), the panel stays on that folder instead of falling back to the space's.
@@ -13,10 +15,11 @@
    const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
 +  if (pane?.mod && context && context.space === space?.id) return { cwd: context.cwd, on: context.on, space: space.id };
    const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-@@ -11,3 +14,32 @@
+@@ -55,4 +58,33 @@
  }
 -const key = () => JSON.stringify(location());
 +const key = context => JSON.stringify(location(context));
+ const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 +
 +// Mods can't import each other: isMarkdown is a copy of potion's lib.js, openMarkdown of its open.js
 +// (test/integrations.test.mjs of the package checks that the copies act alike).
@@ -47,45 +50,45 @@
 +}
 +
  const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
-@@ -51,3 +83,3 @@
+@@ -126,3 +158,3 @@
    current(context) {
 -    return this.context === context && key() === context.key;
 +    return this.context === context && key(context) === context.key;
    }
-@@ -64,3 +96,3 @@
+@@ -139,3 +171,3 @@
    refresh(cx) {
 -    const { cwd, on } = location(), next = key();
 +    const { cwd, on, space } = location(this.context), next = key(this.context);
-     if (next !== this.context?.key) {
-@@ -68,3 +100,3 @@
+     const visiting = next !== this.context?.key;
+@@ -147,3 +179,3 @@
        const saved = this.saved.get(next);
--      this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-+      this.context = { key: next, cwd, on, space }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-       this.pending = new Set(); this.marks = {}; this.show(null); this.watched = null; this.error = null; this.limited = false;
-@@ -121,2 +153,12 @@
- 
+-      this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
++      this.context = { key: next, cwd, on, space, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
+@@ -233,2 +265,12 @@
+
 +  openMarkdownFile(path, e) {
 +    if (e.click_count > 1) return; // the first click of a double-click already opened it
-+    openMarkdown({ file: `${this.root}/${path}`, machine: this.on ?? null, place: e.modifiers?.shift ? "tab" : "pane", space: location(this.context).space });
++    openMarkdown({ file: under(this.root, path), machine: this.on ?? null, place: e.modifiers?.shift ? "tab" : "pane", space: location(this.context).space });
 +  }
 +
 +  openMarkdownMenu(path) {
 +    openOverlay({ mod: "potion", kind: "popup", width: 200, height: 44,
-+      props: { action: "menu", file: `${this.root}/${path}`, machine: this.on ?? null, space: location(this.context).space } });
++      props: { action: "menu", file: under(this.root, path), machine: this.on ?? null, space: location(this.context).space } });
 +  }
 +
    show(path, cx) {
-@@ -145,5 +187,6 @@
+@@ -256,5 +298,6 @@
        if (out.length >= TOTAL) break;
--      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`], markdown = !entry.dir && isMarkdown(entry.name);
+-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
++      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)], markdown = !entry.dir && isMarkdown(entry.name);
        out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
 -        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
 +        .on_click((e, cx) => entry.dir ? this.toggle(path, cx) : markdown ? this.openMarkdownFile(path, e) : this.show(path, cx))
 +        .when(markdown, el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMarkdownMenu(path); }))
-         .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-@@ -158,3 +201,3 @@
+         .child(entry.dir ? svg(`mods/my-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+@@ -269,3 +312,3 @@
    render(cx) {
 -    if (key() !== this.context?.key) this.refresh(cx);
 +    if (key(this.context) !== this.context?.key) this.refresh(cx);
-     const t = theme();
+     else this.refreshIfDue(cx);

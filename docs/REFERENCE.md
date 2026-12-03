@@ -26,7 +26,7 @@ The package holds:
 
 | Path | What it is |
 |---|---|
-| `mods/potion/` | The mod: the Markdown pane, the file picker and the right-click popup. Plain JavaScript, no build step |
+| `mods/potion/` | The mod: the Markdown pane, the file picker, the right-click popup and Cmd+click in terminals. Plain JavaScript, no build step |
 | `mods/potion-beside/` | A small second mod, behind `cmd-shift-m`: it opens the picker for a pane beside the focused one (see [Keys](#keys)) |
 | `keys.json` | The two keys the mods expect; `install.sh` merges them into yours |
 | `tools/mermaid/` | The diagram renderer: mermaid-cli driving a headless Chrome. Not a Herdr mod; `install.sh` puts it where the mod looks |
@@ -35,8 +35,9 @@ The package holds:
 
 ## Requirements
 
-- **Herdr 0.1.16.** The mod reads the selection of its text fields, which Herdr 0.1.16 added. The patches were built
-  and tested against Herdr 0.1.12's mod API and shipped mods.
+- **Herdr 0.1.16.** The mod reads the selection of its text fields, which Herdr 0.1.16 added. Cmd+click in a terminal
+  needs Herdr 0.1.17, which hands those clicks to mods. The file-panel patch is made against Herdr 0.1.20's `files`
+  mod, the other patches against Herdr 0.1.12's shipped mods.
 - **Node.js**, for two things `install.sh` does. It merges the keys into your `keys.json` with `node`; without it
   the script leaves that file alone, and the two keys of `keys.json` have to be added by hand. The diagram renderer
   needs Node.js 22.12 or newer; without it the mod works and a diagram shows as a code block. Running the tests
@@ -116,6 +117,13 @@ Coming from the bindings of an earlier version (`cmd-m` and `cmd-shift-m` sent t
   integration) open it as a new pane to the right of the focused pane, next to the terminal in the same tab. The file
   already shown in a pane of that tab gets the focus instead of a second pane.
   A tab whose panes are all Markdown is a **Markdown tab**: it renames, moves and closes like any other.
+- **Cmd+click in a terminal** (Ctrl+click off macOS) on a markdown path opens it beside the clicked terminal, in its
+  tab's newest corner as `cmd-shift-m` does, on this computer or another machine. There a relative path is read from
+  the terminal's folder and `~` from that machine's home; a `:line`, `:line:column`, `:5-12` or `#L5` suffix is
+  dropped. An editor's file link to a markdown file (`vscode://file/…`, `cursor://file/…`, as Codex writes its
+  citations) opens the same way. Other paths and links go on to the next link handler, or to Herdr's usual opener.
+  Herdr hands clicks to mods only on a personal layout, and adds the mod to its `link_handlers` the first time it sees
+  one; on a shipped layout, clone it first (`herdr-app do layout.clone '{"name":"main","as":"my-main"}'`).
 - **The file picker** lists the markdown files of the folder of the focused pane (from a Markdown pane, its file's
   folder), else of the space's. Type to filter, Up and Down to move, Enter to open; recent files come first.
   **New note** makes `untitled.md` (`untitled-2.md` when taken). A name no file has offers **Create <name>** (`.md` is

@@ -1,1 +1,5 @@
-{ "place": "none", "title": "Potion", "focusable": true, "overlay": { "kind": "dialog", "width": 560, "height": 460 } }
+{ "place": "none", "title": "Potion", "focusable": true, "overlay": { "kind": "dialog", "width": 560, "height": 460 },
+  "link_handlers": [
+    { "kind": "file", "pattern": "(?i)\\.(?:md|markdown|mdown|mkd|mkdn|mdx)(?::\\d+(?:-\\d+)?(?::\\d+)?|#L\\d+(?:-L?\\d+)?)?$" },
+    { "kind": "url", "pattern": "(?i)^(?:vscode|vscode-insiders|vscodium|cursor|windsurf)://file/.*\\.(?:md|markdown|mdown|mkd|mkdn|mdx)(?::\\d+(?:-\\d+)?(?::\\d+)?|#L\\d+(?:-L?\\d+)?)?$" }
+  ] }

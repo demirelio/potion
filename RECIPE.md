@@ -344,12 +344,18 @@ press on one goes no further, so the text under it keeps its selection.
 
 ## Built from
 
-- **Herdr** 0.1.16 or newer (the mod reads the selection of its text fields). No layout change: both mods are
+- **Herdr** 0.1.16 or newer (the mod reads the selection of its text fields), 0.1.17 for Cmd+click in terminals (link
+  handlers). No layout change: both mods are
   `"place": "none"`, and a file opens with `tab.new` or `pane.split` given `mod: "potion"` and
-  `props: { file: "/absolute/path.md", machine }`.
+  `props: { file: "/absolute/path.md", machine }`. Herdr adds `potion` to a personal layout's `link_handlers` by
+  itself.
 - **Mods.**
   - `potion` (`mod.json`: `{ "place": "none", "title": "Potion", "focusable": true, "overlay": { "kind": "dialog",
-    "width": 560, "height": 460 } }`): one class (`main.js`) whose role comes from its `props`. `action: "open"`
+    "width": 560, "height": 460 }, "link_handlers": [...] }`, a `file` rule for markdown paths with an optional
+    `:line`, `:line:column`, `:5-12` or `#L5` suffix and a `url` rule for `vscode://file/…`-style links to them):
+    `link.js` exports `handleLink`, which turns a click into `openMarkdown` beside the clicked pane (`besideAt`); on
+    another machine it reads the path from `link.raw`, the terminal's `cwd` and that machine's `$HOME`, and anything
+    that is not markdown is `"pass"`. Then one class (`main.js`) whose role comes from its `props`. `action: "open"`
     (`place: "tab" | "pane"`, optional `folder`, `machine`, `space`), or an overlay with no other props (what
     `mod.open` gives), is the **picker** (`picker.js`); `action: "menu"` (`file`, `machine`, `space`) the **Open as new
     tab** popup (`menu.js`); a `file` the **editor** (`editor.js`). With no props at all (`herdr-app check`) the editor
@@ -373,7 +379,8 @@ press on one goes no further, so the text under it keeps its selection.
   cmd-b, cmd-i, cmd-u, cmd-shift-x, cmd-shift-c, cmd-shift-h, cmd-k, cmd-alt-m, cmd-z, cmd-shift-z, and backspace,
   left, right and escape where the field gives them away. Cmd+S and Cmd+E come from the root's key-down.
 - **Shipped mods it relies on.** None. Optional patches in `integrations/`, each applied to a clone made with
-  `herdr-app do mod.clone` and pointed at by the layout, made against Herdr 0.1.12's shipped mods: `tabs/`
+  `herdr-app do mod.clone` and pointed at by the layout, `files/` made against Herdr 0.1.20's shipped mod and the
+  others against Herdr 0.1.12's: `tabs/`
   (`my-tabs`: a tab of Markdown panes shows the Markdown icon and is called "Markdown" until named), `files/`
   (`my-files`: a click on a markdown file opens it beside, Shift+click in a tab, a right-click the Open as new tab
   popup), `pane-header/` (`my-pane`: a Markdown pane's header shows its file name and the Markdown toggle, through
