@@ -1312,6 +1312,63 @@ test("a file straight in the home folder (or /) is polled, not watched", async (
   }
 });
 
+const hideWindow = () => { state.window = { ...state.window, visible: false }; };
+const showWindow = () => { state.window = { ...state.window, visible: true }; };
+
+test("while Herdr's window is hidden the poll reads nothing, here or on another machine; the first draw back looks at once, and only once", async () => {
+  for (const [file, machine, ms] of [["/home/user/todo.md", null, 4000], [FILE, "devbox", 5000]]) {
+    reset();
+    state.disk.set(file, "one\n");
+    const m = await mount({ file, machine });
+    const poll = m.cx.timers.find(t => !t.once);
+    assert.equal(poll.ms, ms);
+    hideWindow();
+    state.disk.set(file, "two\n");
+    const reads = calls.readTextFile.length;
+    for (let tick = 0; tick < (5 * 60 * 1000) / ms; tick++) poll.fn(m.cx);
+    await flush();
+    assert.equal(calls.readTextFile.length, reads, `${file}: five minutes hidden, no read`);
+    assert.equal(m.view.text, "one\n");
+    m.tree();
+    await flush();
+    assert.equal(calls.readTextFile.length, reads, `${file}: a draw while still hidden reads nothing`);
+    showWindow();
+    m.tree();
+    await flush();
+    assert.equal(m.view.text, "two\n", `${file}: the first draw back`);
+    m.tree();
+    await flush();
+    assert.equal(calls.readTextFile.length, reads + 1, `${file}: one read, not one per draw`);
+    poll.fn(m.cx);
+    await flush();
+    assert.equal(calls.readTextFile.length, reads + 2, `${file}: shown, the poll reads again`);
+  }
+});
+
+test("a change the folder watch reports while the window is hidden is read on the first draw back, not before", async () => {
+  const m = await mount({ disk: "one\n" });
+  hideWindow();
+  state.disk.set(FILE, "two\n");
+  const reads = calls.readTextFile.length;
+  await m.touch([FILE]);
+  assert.deepEqual([calls.readTextFile.length, m.view.text], [reads, "one\n"]);
+  assert.equal(fileWatches().length, 2, "the folder is still watched");
+  showWindow();
+  m.tree();
+  await flush();
+  assert.deepEqual([calls.readTextFile.length, m.view.text], [reads + 1, "two\n"]);
+});
+
+test("with no window (herdr-app check) the poll reads as it always did", async () => {
+  state.disk.set("/home/user/todo.md", "one\n");
+  const m = await mount({ file: "/home/user/todo.md" });
+  state.window = null;
+  state.disk.set("/home/user/todo.md", "two\n");
+  m.cx.timers.find(t => !t.once).fn(m.cx);
+  await flush();
+  assert.equal(m.view.text, "two\n");
+});
+
 test("a file on another machine opens in Reading, shows Read-only, is polled every 5 s, and is never written", async () => {
   state.shared["potion.modes"] = { [fileKey("devbox", FILE)]: "markdown" };
   state.disk.set(FILE, "remote text\n\n- [ ] a task\n");
@@ -1793,6 +1850,43 @@ test("a pending reveal whose block an agent rewrote is dropped, and the first vi
   const before = y();
   await heights(m, { 0: 124 });
   assert.equal(y(), before, "a block measured above the page moves nothing on it");
+});
+
+const TWELVE = Array.from({ length: 12 }, (_, i) => `Paragraph ${i}`).join("\n\n") + "\n";
+const paragraphLine = i => 2 * i + 1;
+const twelveHeights = m => heights(m, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, i ? 38 : 24])));
+const PARAGRAPH_8_AT_A_THIRD = 28 + 24 + 38 * 7 + 14 - 100;
+
+test("opened at a line (props.line, 1-based), the page puts that line's block a third of the way down; a line past the end, the last block", async () => {
+  const m = await mount({ disk: TWELVE, props: { file: FILE, machine: null, line: paragraphLine(8) } });
+  viewportOf(m, 900, 300);
+  await twelveHeights(m);
+  assert.equal(m.view.reveal?.key, keyAt(m, 8));
+  assert.equal(m.view.offset, PARAGRAPH_8_AT_A_THIRD);
+  assert.equal(m.view.activeKey, null, "the page only scrolls: no block is opened for editing");
+  reset();
+  const far = await mount({ disk: TWELVE, props: { file: FILE, machine: null, line: 999 } });
+  assert.equal(far.view.reveal?.key, keyAt(far, 11));
+});
+
+test("opened at a line in Markdown, the source caret is at the start of that line; a line that isn't a positive whole number is no line", async () => {
+  state.shared["potion.modes"] = { [fileKey(null, FILE)]: "markdown" };
+  const m = await mount({ disk: TWELVE, props: { file: FILE, machine: null, line: paragraphLine(2) } });
+  assert.equal(m.view.mode, "markdown");
+  const at = TWELVE.indexOf("Paragraph 2");
+  assert.deepEqual(m.view.source.selection, { start: at, end: at });
+  for (const line of [0, -2, 2.5, "5"]) {
+    reset();
+    state.shared["potion.modes"] = { [fileKey(null, FILE)]: "markdown" };
+    const none = await mount({ disk: TWELVE, props: { file: FILE, machine: null, line } });
+    assert.deepEqual(none.view.source.selection, { start: 0, end: 0 }, String(line));
+  }
+});
+
+test("opened at a line in a file with CRLF line ends and a BOM, the source caret is on that line as the field shows it", async () => {
+  state.shared["potion.modes"] = { [fileKey(null, FILE)]: "markdown" };
+  const m = await mount({ disk: "﻿one\r\ntwo\r\nthree\r\n", props: { file: FILE, machine: null, line: 3 } });
+  assert.deepEqual(m.view.source.selection, { start: 8, end: 8 });
 });
 
 test("the source field: in a column that declares the source context, in the terminal's font, JetBrains Mono when none is set", async () => {
@@ -6778,6 +6872,87 @@ test("the pane header's Markdown toggle switches this pane's copy at every press
   await press("pa", 4);
   assert.equal(m.view.mode, "markdown", "fourth press");
   assert.deepEqual(state.shared["potion.heads"]?.pa, { name: "note.md", mode: "markdown" });
+});
+
+async function paneAOf(file, disk, machine = null) {
+  state.spaces = [space("s1", "docs", { tabs: [tabOf("tb1", "Main")] })];
+  state.panes = [shellPane, mdPane("pa", "tb1"), mdPane("pb", "tb1")];
+  state.shared[PANES] = { pa: fileKey(machine, file) };
+  farFocus("tb1", "pa");
+  const m = await mount({ file, machine, disk });
+  m.tree();
+  await flush();
+  assert.equal(m.view.claimed, "pa");
+  const goto = async (pane, line, n) => {
+    state.shared["potion.goto"] = { pane, line, n };
+    m.tree();
+    await fire_timers(m.cx, { ms: 0 });
+    m.tree();
+    await flush();
+  };
+  return { m, goto };
+}
+
+test("a potion.goto request for this pane takes the page to its line, each request once; one for another pane, or made before the copy started, does not", async () => {
+  state.shared["potion.goto"] = { pane: "pa", line: paragraphLine(10), n: 4 };
+  const { m, goto } = await paneAOf(FILE, TWELVE);
+  viewportOf(m, 900, 300);
+  await twelveHeights(m);
+  assert.equal(m.view.offset, 0, "a request older than the copy");
+  await goto("pa", paragraphLine(8), 5);
+  assert.equal(m.view.offset, PARAGRAPH_8_AT_A_THIRD);
+  wheel(m, 10000);
+  assert.equal(m.view.offset, 0);
+  await goto("pa", paragraphLine(8), 5);
+  assert.equal(m.view.offset, 0, "the same request again");
+  await goto("pb", paragraphLine(8), 6);
+  assert.equal(m.view.offset, 0, "a request for another pane");
+  await goto("pa", 0, 7);
+  assert.equal(m.view.offset, 0, "line 0 is no line");
+  await goto("pa", 999, 8);
+  assert.equal(m.view.reveal?.key, keyAt(m, 11), "past the end: the last block");
+});
+
+test("a potion.goto request in Markdown puts the source caret at the start of its line", async () => {
+  const { m, goto } = await paneAOf(FILE, TWELVE);
+  await m.click("md-markdown");
+  assert.equal(m.view.mode, "markdown");
+  await goto("pa", paragraphLine(2), 1);
+  const at = TWELVE.indexOf("Paragraph 2");
+  assert.deepEqual(m.view.source.selection, { start: at, end: at });
+});
+
+test("a potion.goto request for a file on another machine: the page scrolls, and the read-only Markdown view's caret goes to the line", async () => {
+  const { m, goto } = await paneAOf(FILE, TWELVE, "devbox");
+  viewportOf(m, 900, 300);
+  await twelveHeights(m);
+  await goto("pa", paragraphLine(8), 1);
+  assert.equal(m.view.offset, PARAGRAPH_8_AT_A_THIRD);
+  await m.click("md-markdown");
+  assert.equal(m.view.mode, "markdown");
+  await goto("pa", paragraphLine(2), 2);
+  const at = TWELVE.indexOf("Paragraph 2");
+  assert.deepEqual(m.view.viewer.selected_range(), { start: at, end: at });
+});
+
+test("a potion.goto request that comes before the file is read takes the copy to its line once it is", async () => {
+  state.spaces = [space("s1", "docs", { tabs: [tabOf("tb1", "Main")] })];
+  state.panes = [shellPane, mdPane("pa", "tb1")];
+  state.shared[PANES] = { pa: fileKey(null, FILE) };
+  farFocus("tb1", "pa");
+  let answer;
+  state.readTextFile = () => new Promise(done => { answer = done; });
+  const m = await mount();
+  m.tree();
+  await flush();
+  state.shared["potion.goto"] = { pane: "pa", line: paragraphLine(8), n: 1 };
+  m.tree();
+  await fire_timers(m.cx, { ms: 0 });
+  answer(TWELVE);
+  await flush();
+  viewportOf(m, 900, 300);
+  await twelveHeights(m);
+  assert.equal(m.view.offset, PARAGRAPH_8_AT_A_THIRD);
 });
 
 const FORMAT_ACTIONS = ["mdb-bold", "mdb-italic", "mdb-underline", "mdb-strike", "mdb-code", "mdb-highlight", "mdb-link"];

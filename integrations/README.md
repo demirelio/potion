@@ -43,7 +43,8 @@ other names and the matching strings have to change with them.
 ## Mods cannot share code
 
 Herdr refuses a mod that imports another mod's file, so each integration carries what it needs. The `files` patch
-holds a copy of `openMarkdown` (the logic of the mod's `open.js`), the pane header and the mod repeat the names
+holds a copy of `openMarkdown` (the logic of the mod's `open.js`, with the `potion.goto` request it writes for a pane
+that already shows the file), the pane header and the mod repeat the names
 of the two shared-state keys they exchange (`potion.heads`, `potion.toggle`), and
 the `+` menu row opens the picker with the same dialog the mod's `mod.json` gives `mod.open`.
 `test/integrations.test.mjs` checks that the copies of `openMarkdown` act like the original and that the `+` menu's

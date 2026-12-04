@@ -55,7 +55,7 @@ Cmd+Shift+M opens the file in your current tab instead of a new one. Each file o
 corner, so your first pane keeps half the tab and the rest spiral in beside it, instead of squeezing into one row.
 
 Cmd+click a markdown path in a terminal, on this computer or another machine, and it opens the same way, beside that
-terminal. Herdr hands clicks to a mod only on a layout of your own: on its shipped one, run
+terminal, at the line a `:40` or `#L40` after it names, also in a pane that already shows it. Herdr hands clicks to a mod only on a layout of your own: on its shipped one, run
 `herdr-app do layout.clone '{"name":"main","as":"my-main"}'` once.
 
 ![The Cmd+M file picker: a search field, the New note row above the list of notes, one note highlighted, and the folder as a chip](docs/media/picker.png)

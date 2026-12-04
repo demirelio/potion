@@ -3,14 +3,14 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, Textarea, TextareaState, TextView, Editor as CodeView, EditorState } from "gpui-base";
 import { theme, settings, home, appHome, window, focused, panes, layout, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, nextCommand, notify } from "herdr";
-import { MODES, basename, dirname, docToSource, eolOf, fileKey, isPictureName, modeOf, pictureMarkdown, pictureName, pictureSource, pictureWithAddress, pictureWithAlt, picturesOf, resolveLink, sourceSplice, sourceToDoc, stats, tildePath, toSource, toggleMode, touches, trimMap, writtenAddress } from "./lib.js";
+import { MODES, basename, dirname, docToSource, eolOf, fileKey, isPictureName, lineOf, lineStart, modeOf, pictureMarkdown, pictureName, pictureSource, pictureWithAddress, pictureWithAlt, picturesOf, resolveLink, sourceSplice, sourceToDoc, stats, tildePath, toSource, toggleMode, touches, trimMap, writtenAddress } from "./lib.js";
 import { applySplice, closeFence, diff, docToField, fenceGuard, field as fieldOf, fieldToDoc, indent, insertAfter, insertAt, insertBefore, insertLines, isCode, isText, lengthenFence, loneMarker, mergeIntoPrevious, mergeNext, move, nest, opensBlock, outdent, parse, parseInSteps, paste, pasteLines, picturesIn, remove, removePicture, removeRange, reparse, retype, sameDefs, separators, setLanguage, shortcut, split, toParagraph, toggleTask, type, unnest } from "./blocks.js";
 import { BAR, BAR_MENU, BLOCK_BUTTON, CARD, CARDS, CHIP, CODE_HEAD, COLUMN, FRAME, GRID, LANG_MENU, LINK_BOX, LINK_POP, MARGIN, MENU, NOTES, NOTE_BOX, RESIZE, anchorBlock, barLayout, barMenuH, barMenuPlace, barPlace, blockAt, canZoom, cardLook, cardPlace, chipW, clampOffset, clampView, columnLeft, columnX, dashWidth, dashesAtLeast, dashesFor, decideAxis, draggedWidth, estimateHeight, frameBox, frameTool, gridAt, gridPlace, gridRowTop, isOneRow, languageMenuH, languageMenuPlace, lineNear, lineOffsets, lineX, linkPopoverSize, marginLayout, maxOffset, menuPlace, nextCell, notesPlace, overflows, pageStep, passThrough, pictureLayout, popoverPlace, popoverSize, prefixSums, pressToField, revealAt, revealOffset as keepInView, revealSpan, sharpScale, slashX, stackCards, startView, startsGesture, tablePress, tableRowTop, tableSpan, toolsTop, topDown, wrapPlace, wrapRows, zoomAround, zoomStep } from "./geometry.js";
 import { alignBoxes, drawsGrid, gridOf } from "./grid.js";
 import { cellText, cellWritten, insertRow, rowAt, tableOf, writeCell, writeDashes } from "./tables.js";
 import { COMMANDS, follow, opensAt, step, track } from "./slash.js";
 import { createHistory, mergeChange } from "./history.js";
-import { besideAt, openMarkdown, paneOf, registerPane, rememberRecent } from "./open.js";
+import { GOTO, besideAt, openMarkdown, paneOf, registerPane, rememberRecent } from "./open.js";
 import { Diagrams } from "./diagrams.js";
 import { Images } from "./images.js";
 import { DialogUnavailable, PictureDialog, altNames, imageStart, placePictures } from "./pick.js";
@@ -30,6 +30,7 @@ import { drawnOffset, extentOf, piecesOf, pressedAt, richOf, sameTokens, tokensF
 
 const SAVE_MS = 700;
 const LOCAL_POLL = 4000, REMOTE_POLL = 5000;
+const windowHidden = () => window()?.visible === false;
 const MODES_KEY = "potion.modes", MODES_MAX = 200;
 // Same names as in the my-pane header mod: mods can't import each other.
 const HEADS_KEY = "potion.heads", TOGGLE_KEY = "potion.toggle", HEADER_MOD = "my-pane";
@@ -510,6 +511,7 @@ export class Editor {
     this.claimed = null;
     // The header's last toggle request is old news to a copy that starts after it.
     this.toggleSeen = shared(TOGGLE_KEY)?.n ?? null; this.headSig = null; this.headedFor = undefined; this.headedIs = false;
+    this.gotoSeen = shared(GOTO)?.n ?? null; this.lineWanted = lineOf(props?.line); this.recheckOwed = false;
     this.countsFor = null; this.countList = { words: 0, lines: 0 };
     this.fonts = { sans: SANS, mono: monoFont() };
     this.handle = cx.focus_handle();
@@ -785,10 +787,37 @@ export class Editor {
     if (this.viewer) this.guard(() => this.viewer.set_value(text));
     else this.fillSource();
     this.mode = this.openingMode();
-    if (this.mode !== "reading") return this.placeSource(0, cx);
+    const at = this.lineWanted ? lineStart(text, this.lineWanted) : null;
+    this.lineWanted = null;
+    if (this.mode !== "reading") return this.placeSource(at === null ? 0 : docToSource(this.src, at), cx);
     this.refresh(cx);
     if (!this.doc.blocks.length && this.editable()) this.openPending(cx);
     else this.handle.focus();
+    if (at !== null) this.revealOffset(at);
+  }
+
+  takeGoto(cx) {
+    const req = shared(GOTO);
+    if (!this.claimed || req?.pane !== this.claimed || req.n === this.gotoSeen) return;
+    this.gotoSeen = req.n;
+    const line = lineOf(req.line);
+    if (line) cx.timer.after(0, cx => this.goToLine(line, cx));
+  }
+
+  goToLine(line, cx) {
+    if (this.closed || this.error) return;
+    if (!this.loaded) { this.lineWanted = line; return; }
+    if (this.mode === "reading") {
+      this.commit(cx);
+      this.revealOffset(lineStart(this.text, line));
+      this.syncWindow(cx);
+    } else {
+      this.syncSource(cx);
+      const at = lineStart(this.text, line);
+      if (this.viewer) this.viewer.set_selected_range({ start: at, end: at });
+      else this.placeSource(docToSource(this.src, at), cx);
+    }
+    cx.notify();
   }
 
   // A text from outside becomes the buffer: the file's, or ours with their change merged in (`disk` is then theirs).
@@ -1085,7 +1114,18 @@ export class Editor {
   }
 
   poll(ms, cx) {
-    this.pollTask = cx.timer.every(ms, cx => { if (!this.closed) cx.spawn(cx => this.recheck(cx)); });
+    this.pollTask = cx.timer.every(ms, cx => { if (!this.closed) this.recheckWhenShown(cx); });
+  }
+
+  recheckWhenShown(cx) {
+    if (windowHidden()) this.recheckOwed = true;
+    else cx.spawn(cx => this.recheck(cx));
+  }
+
+  recheckIfOwed(cx) {
+    if (!this.recheckOwed || windowHidden()) return;
+    this.recheckOwed = false;
+    cx.spawn(cx => this.recheck(cx));
   }
 
   watch(cx) {
@@ -1098,7 +1138,7 @@ export class Editor {
         for (;;) {
           const paths = await watchFolder(dir);
           if (this.closed) return;
-          if (paths.some(p => touches(p, this.file))) cx.spawn(cx => this.recheck(cx));
+          if (paths.some(p => touches(p, this.file))) this.recheckWhenShown(cx);
           if (this.images.forget(paths)) this.assetsChanged(cx);
         }
       } catch { if (!this.closed) this.poll(LOCAL_POLL, cx); }
@@ -7262,6 +7302,8 @@ export class Editor {
   render(cx) {
     this.claim(cx);
     this.syncHead(cx);
+    this.takeGoto(cx);
+    this.recheckIfOwed(cx);
     const t = theme();
     this.fonts = { sans: sansFont(cx), mono: monoFont() };
     this.checkLook(t, cx);

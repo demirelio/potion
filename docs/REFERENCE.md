@@ -119,9 +119,12 @@ Coming from the bindings of an earlier version (`cmd-m` and `cmd-shift-m` sent t
   A tab whose panes are all Markdown is a **Markdown tab**: it renames, moves and closes like any other.
 - **Cmd+click in a terminal** (Ctrl+click off macOS) on a markdown path opens it beside the clicked terminal, in its
   tab's newest corner as `cmd-shift-m` does, on this computer or another machine. There a relative path is read from
-  the terminal's folder and `~` from that machine's home; a `:line`, `:line:column`, `:5-12` or `#L5` suffix is
-  dropped. An editor's file link to a markdown file (`vscode://file/…`, `cursor://file/…`, as Codex writes its
-  citations) opens the same way. Other paths and links go on to the next link handler, or to Herdr's usual opener.
+  the terminal's folder and `~` from that machine's home. A `:line`, `:line:column`, `:5-12`, `#L5`, `#L5-L12` or
+  `#L5-12` suffix opens the file at that line (a range at its first): the page puts it a third of the way down, and
+  Markdown puts the caret at its start; a line past the end goes to the last one. When a pane of that tab already
+  shows the file, it gets the focus and goes to the line. An editor's file link to a markdown file
+  (`vscode://file/…`, `cursor://file/…`, as Codex writes its citations) opens the same way. Other paths and links go
+  on to the next link handler, or to Herdr's usual opener.
   Herdr hands clicks to mods only on a personal layout, and adds the mod to its `link_handlers` the first time it sees
   one; on a shipped layout, clone it first (`herdr-app do layout.clone '{"name":"main","as":"my-main"}'`).
 - **The file picker** lists the markdown files of the folder of the focused pane (from a Markdown pane, its file's
@@ -151,7 +154,8 @@ gives way to the pane's header, which shows the same file name and toggle.
   its pane or tab closes. The footer says Saving…, Unsaved or Saved. Every write names the text it last read, so a
   file that changed on disk is never overwritten silently.
 - **When the file changes under you:** with nothing unsaved, the view updates, so an agent writing a plan renders as
-  it goes (the folder is watched; if it can't be, the file is checked every 4 s). With unsaved edits, a change
+  it goes (the folder is watched; if it can't be, the file is checked every 4 s). While Herdr's window is hidden
+  the file is not read; it is looked at once when the window shows again. With unsaved edits, a change
   elsewhere in the file is merged into yours and saved; only when it touches the lines you changed does a banner say
   "Changed on disk" and offer **Keep mine** or **Load theirs**. If the file is deleted or moved, the banner says so
   and **Save again** writes the buffer back.
@@ -671,3 +675,8 @@ too (see **Pictures in text** below).
 
 Besides the file itself, the mod keeps in Herdr's shared state which pane shows which file, the 30 most recent files,
 each file's last state (Reading or Markdown) and the folder the last picture came from.
+
+Another mod that opens a Markdown file at a line hands a new pane `{ file, machine, line }` as its props (`line` is
+1-based and left out when there is none). A pane that already shows the file has no props to take, so the opener focuses
+it and sets `potion.goto` to `{ pane, line, n }`, with `n` one more than the last request's: the pane whose id it names
+goes to the line on its next draw, once per `n`. A request made before the pane's copy started is not taken.

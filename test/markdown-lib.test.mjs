@@ -11,6 +11,7 @@ import {
   markdownPathsFromGit, markdownPathsFromFind, FIND_SCRIPT, diagramKey, sharpName,
   toSource, sourceToDoc, docToSource, sourceSplice, eolOf, picturesOf, pictureName, pictureSource, touches,
   isPictureName, copyName, pictureLink, pictureMarkdown, escapeAlt, writtenAddress, pictureWithAlt, pictureWithAddress,
+  lineOf, lineStart,
 } from "../mods/potion/lib.js";
 import { diff, parse } from "../mods/potion/blocks.js";
 import { parseInline } from "../mods/potion/inline.js";
@@ -318,6 +319,22 @@ test("stats counts words and lines, ignoring the newline that ends the file", ()
   assert.deepEqual(stats("a\r\nb\r\n"), { words: 2, lines: 2 });
   assert.deepEqual(stats("  \n  "), { words: 0, lines: 2 });
   assert.deepEqual(stats("# Title\n\n- a\n- b"), { words: 6, lines: 4 });
+});
+
+test("lineStart: where a 1-based line begins, CRLF and a BOM counted as written; a line past the end is the last one stats counts", () => {
+  const text = "# Title\n\nBody\nmore\n";
+  assert.deepEqual([1, 2, 3, 4].map(n => lineStart(text, n)), [0, 8, 9, 14]);
+  assert.equal(lineStart(text, 5), 14, "the newline that ends the file starts no line of its own");
+  assert.equal(lineStart(text, 999), 14);
+  assert.equal(lineStart("a\nb", 9), 2, "a file without a final newline");
+  assert.equal(lineStart("a\n\n", 2), 2, "an empty last line counts, as in stats");
+  assert.equal(lineStart("a\r\nb\r\n", 2), 3);
+  assert.equal(lineStart("﻿a\nb\n", 2), 3);
+  assert.equal(lineStart("", 4), 0);
+});
+
+test("lineOf: a line is a positive whole number; anything else is no line", () => {
+  assert.deepEqual([1, 40, 0, -3, 2.5, "7", null, undefined, NaN, Infinity].map(lineOf), [1, 40, null, null, null, null, null, null, null, null]);
 });
 
 test("modes: Reading and Markdown; the old Read / Edit / Split names map onto them; the toggle goes back and forth", () => {

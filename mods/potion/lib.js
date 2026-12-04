@@ -284,6 +284,19 @@ export const stats = text => {
   return { words: (s.match(/\S+/g) ?? []).length, lines: body.split("\n").length };
 };
 
+export const lineOf = value => (Number.isInteger(value) && value > 0 ? value : null);
+
+export function lineStart(text, line) {
+  const t = String(text ?? ""), fileEnd = t.endsWith("\n") ? t.length - 1 : t.length;
+  let at = 0;
+  for (let n = 1; n < line; n++) {
+    const next = t.indexOf("\n", at);
+    if (next < 0 || next >= fileEnd) break;
+    at = next + 1;
+  }
+  return at;
+}
+
 export const MODES = ["reading", "markdown"];
 const OLD_MODES = { read: "reading", edit: "markdown", split: "markdown" };
 // Remembered state may hold the Read / Edit / Split names.
