@@ -5,7 +5,9 @@ import { basename, isMarkdown, joinPath, normalizePath } from "./lib.js";
 const FILE_URI = /^file:(?:\/\/[^/]*)?(\/.*)$/i;
 // Codex's file_opener (default "vscode") links its citations as <editor>://file/<path>:<line>.
 const EDITOR_FILE_URI = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf):\/\/file(\/.*)$/i;
-const LINE_SUFFIX = /(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:-L?\d+)?)$/;
+const COLON_LINE_COLUMN_OR_RANGE = String.raw`:(\d+)(?::(\d+)|-\d+)?`;
+const LINE_ANCHOR_OR_RANGE = String.raw`#L(\d+)(?:-L?\d+)?`;
+const LINE_SUFFIX = new RegExp(`(?:${COLON_LINE_COLUMN_OR_RANGE}|${LINE_ANCHOR_OR_RANGE})$`);
 const FROM_HOME = /^~(?=\/|$)/;
 const HOME_SCRIPT = 'printf "%s" "$HOME"';
 const HOME_TIMEOUT = 10000;
@@ -15,14 +17,23 @@ const decoded = text => {
 };
 
 // Herdr resolves a path only in a terminal on this computer; another machine's comes as it was written.
-function writtenPath({ link, source }) {
-  if (link.kind === "url") {
-    const uri = EDITOR_FILE_URI.exec(link.url);
-    return uri ? decoded(uri[1]).replace(LINE_SUFFIX, "") : null;
-  }
-  if (!source.machine) return link.path;
-  const uri = FILE_URI.exec(link.raw);
-  return (uri ? decoded(uri[1]) : link.raw).replace(LINE_SUFFIX, "");
+function writtenFile({ link, source }) {
+  if (link.kind === "url") return EDITOR_FILE_URI.test(link.url) ? linkedFile(link.url) : null;
+  return source.machine ? linkedFile(link.raw) : { path: link.path, line: link.line };
+}
+
+export function linkedFile(raw) {
+  const uri = FILE_URI.exec(raw) ?? EDITOR_FILE_URI.exec(raw);
+  return splitLineSuffix(uri ? decoded(uri[1]) : raw);
+}
+
+function splitLineSuffix(text) {
+  const suffix = LINE_SUFFIX.exec(text);
+  if (!suffix) return { path: text };
+  const [, colonLine, colonColumn, anchorLine] = suffix;
+  const path = text.slice(0, suffix.index), line = Number(colonLine ?? anchorLine), column = Number(colonColumn);
+  if (!(line > 0)) return { path };
+  return column > 0 ? { path, line, column } : { path, line };
 }
 
 async function homeOn(machine) {
@@ -45,15 +56,15 @@ const clickedPane = source => {
 };
 
 export async function handleLink(click) {
-  const written = writtenPath(click);
-  if (!written || !isMarkdown(written)) return "pass";
+  const written = writtenFile(click);
+  if (!written?.path || !isMarkdown(written.path)) return "pass";
   const { source } = click, machine = source.machine || null;
   try {
-    const file = machine ? await fullPath(written, machine, source.cwd) : written;
+    const file = machine ? await fullPath(written.path, machine, source.cwd) : written.path;
     const pane = clickedPane(source);
-    openMarkdown({ file, machine, place: "pane", space: source.space, pane, at: await besideAt(pane) });
+    openMarkdown({ file, machine, line: written.line, place: "pane", space: source.space, pane, at: await besideAt(pane) });
   } catch (e) {
-    notify({ title: `Couldn't open ${basename(written)}`, body: String(e?.message ?? e), level: "error" });
+    notify({ title: `Couldn't open ${basename(written.path)}`, body: String(e?.message ?? e), level: "error" });
   }
   return "handled";
 }

@@ -5,7 +5,7 @@ import { spaces, panes, focused, machines, shared, setShared, run } from "herdr"
 import { basename, fileKey, remember } from "./lib.js";
 import { besideSpot } from "./beside.js";
 
-export const MOD = "potion", PANES = "potion.panes", RECENT = "potion.recent";
+export const MOD = "potion", PANES = "potion.panes", RECENT = "potion.recent", GOTO = "potion.goto";
 const RECENT_MAX = 30;
 
 const anchorOf = (all, pane) => {
@@ -25,8 +25,9 @@ export async function besideAt(pane) {
 // through to a tab. place "tab" selects the file's own tab in any space, else opens one in `space`.
 // A tab restored in the background is not in the registry yet: it is found by its name when all its panes are unknown
 // and it is the only such tab.
-export function openMarkdown({ file, machine = null, place = "tab", space, pane, at = null }) {
+export function openMarkdown({ file, machine = null, line = null, place = "tab", space, pane, at = null }) {
   const key = fileKey(machine, file), known = shared(PANES) ?? {}, all = panes();
+  const props = { file, machine, ...(line ? { line } : {}) };
   const mine = all.filter(p => p.mod === MOD);
   const spaceOf = tab => spaces().find(s => s.tabs.some(c => c.id === tab));
   if (place === "pane") {
@@ -34,8 +35,10 @@ export function openMarkdown({ file, machine = null, place = "tab", space, pane,
     if (anchor) {
       const hit = mine.find(p => p.tab === anchor.tab && known[p.pane] === key);
       const spot = at && all.some(p => p.pane === at.pane && p.tab === anchor.tab) ? at : { pane: anchor.pane, direction: "right" };
-      if (hit) run("pane.focus", { pane: hit.pane });
-      else run("pane.split", { direction: spot.direction, pane: spot.pane, mod: MOD, props: { file, machine } });
+      if (hit) {
+        run("pane.focus", { pane: hit.pane });
+        if (line) setShared(GOTO, { pane: hit.pane, line, n: (shared(GOTO)?.n ?? 0) + 1 });
+      } else run("pane.split", { direction: spot.direction, pane: spot.pane, mod: MOD, props });
       rememberRecent(file, machine);
       return;
     }
@@ -52,7 +55,7 @@ export function openMarkdown({ file, machine = null, place = "tab", space, pane,
     run("space.select", { id: spaceOf(hit).id });
     run("tab.select", { id: hit });
   } else {
-    run("tab.new", { name: basename(file), ...(space == null ? {} : { space }), mod: MOD, props: { file, machine } });
+    run("tab.new", { name: basename(file), ...(space == null ? {} : { space }), mod: MOD, props });
   }
   rememberRecent(file, machine);
 }

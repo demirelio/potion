@@ -84,23 +84,27 @@ const CASES = [
 ];
 
 for (const [integration, copy] of copies) {
-  test(`the copy of openMarkdown in the ${integration} integration does what open.js in potion does, for a pane and for a tab`, () => {
-    const commands = new Set();
+  test(`the copy of openMarkdown in the ${integration} integration does what open.js in potion does, for a pane and for a tab, with a line and without`, () => {
+    const commands = new Set(), keys = new Set();
     for (const place of ["pane", "tab"]) {
-      for (const [name, setup, file, shared] of CASES) {
-        const args = { file, machine: file.startsWith(REMOTE) ? "devbox" : null, space: file.startsWith(REMOTE) ? "c1" : "s1", place };
-        reset({ shared: structuredClone(shared) });
-        setup();
-        original(args);
-        const expected = asked();
-        expected.run.forEach(([command]) => commands.add(command));
-        reset({ shared: structuredClone(shared) });
-        setup();
-        copy(args);
-        assert.deepEqual(asked(), expected, `${place}: ${name}`);
+      for (const line of [undefined, 12]) {
+        for (const [name, setup, file, shared] of CASES) {
+          const args = { file, machine: file.startsWith(REMOTE) ? "devbox" : null, space: file.startsWith(REMOTE) ? "c1" : "s1", place, line };
+          reset({ shared: structuredClone(shared) });
+          setup();
+          original(args);
+          const expected = asked();
+          expected.run.forEach(([command]) => commands.add(command));
+          Object.keys(expected.shared).forEach(key => keys.add(key));
+          reset({ shared: structuredClone(shared) });
+          setup();
+          copy(args);
+          assert.deepEqual(asked(), expected, `${place}, line ${line}: ${name}`);
+        }
       }
     }
     assert.deepEqual([...commands].sort(), ["pane.focus", "pane.split", "space.select", "tab.new", "tab.select"], "the cases reach every branch");
+    assert.ok(keys.has("potion.goto"), "a case asks a pane for a line");
   });
 }
 

@@ -15,7 +15,7 @@
    const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
 +  if (pane?.mod && context && context.space === space?.id) return { cwd: context.cwd, on: context.on, space: space.id };
    const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-@@ -55,4 +58,33 @@
+@@ -55,4 +58,36 @@
  }
 -const key = () => JSON.stringify(location());
 +const key = context => JSON.stringify(location(context));
@@ -25,8 +25,9 @@
 +// (test/integrations.test.mjs of the package checks that the copies act alike).
 +const isMarkdown = name => /\.(md|markdown|mdown|mkd|mkdn|mdx)$/i.test(name);
 +
-+function openMarkdown({ file, machine = null, place, space }) {
++function openMarkdown({ file, machine = null, line, place, space }) {
 +  const MOD = "potion", key = `${machine ?? ""}:${file}`, known = shared(`${MOD}.panes`) ?? {};
++  const props = { file, machine, ...(line ? { line } : {}) };
 +  const all = panes(), mine = all.filter(p => p.mod === MOD), name = file.split("/").pop();
 +  const inTab = tab => all.filter(p => p.tab === tab);
 +  const ownTab = tab => inTab(tab).length > 0 && inTab(tab).every(p => p.mod === MOD);
@@ -34,8 +35,10 @@
 +  const f = focused(), anchor = place === "pane" ? all.find(p => p.pane === f?.pane) ?? all.find(p => p.tab === f?.tab) : null;
 +  if (anchor) {
 +    const shown = mine.find(p => p.tab === anchor.tab && known[p.pane] === key);
-+    if (shown) run("pane.focus", { pane: shown.pane });
-+    else run("pane.split", { direction: "right", pane: anchor.pane, mod: MOD, props: { file, machine } });
++    if (shown) {
++      run("pane.focus", { pane: shown.pane });
++      if (line) setShared(`${MOD}.goto`, { pane: shown.pane, line, n: (shared(`${MOD}.goto`)?.n ?? 0) + 1 });
++    } else run("pane.split", { direction: "right", pane: anchor.pane, mod: MOD, props });
 +  } else {
 +    let tab = mine.find(p => known[p.pane] === key && ownTab(p.tab) && spaceOf(p.tab))?.tab;
 +    if (!tab) {
@@ -43,29 +46,29 @@
 +      if (undrawn.length === 1) tab = undrawn[0].id;
 +    }
 +    if (tab) { run("space.select", { id: spaceOf(tab).id }); run("tab.select", { id: tab }); }
-+    else run("tab.new", { name, ...(space == null ? {} : { space }), mod: MOD, props: { file, machine } });
++    else run("tab.new", { name, ...(space == null ? {} : { space }), mod: MOD, props });
 +  }
 +  const recent = shared(`${MOD}.recent`), same = r => r.path === file && (r.machine ?? null) === machine;
 +  setShared(`${MOD}.recent`, [{ machine, path: file }, ...(Array.isArray(recent) ? recent.filter(r => !same(r)) : [])].slice(0, 30));
 +}
 +
  const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
-@@ -126,3 +158,3 @@
+@@ -126,3 +161,3 @@
    current(context) {
 -    return this.context === context && key() === context.key;
 +    return this.context === context && key(context) === context.key;
    }
-@@ -139,3 +171,3 @@
+@@ -139,3 +174,3 @@
    refresh(cx) {
 -    const { cwd, on } = location(), next = key();
 +    const { cwd, on, space } = location(this.context), next = key(this.context);
      const visiting = next !== this.context?.key;
-@@ -147,3 +179,3 @@
+@@ -147,3 +182,3 @@
        const saved = this.saved.get(next);
 -      this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
 +      this.context = { key: next, cwd, on, space, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
        this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
-@@ -233,2 +265,12 @@
+@@ -233,2 +268,12 @@
 
 +  openMarkdownFile(path, e) {
 +    if (e.click_count > 1) return; // the first click of a double-click already opened it
@@ -78,7 +81,7 @@
 +  }
 +
    show(path, cx) {
-@@ -256,5 +298,6 @@
+@@ -256,5 +301,6 @@
        if (out.length >= TOTAL) break;
 -      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
 +      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)], markdown = !entry.dir && isMarkdown(entry.name);
@@ -87,7 +90,7 @@
 +        .on_click((e, cx) => entry.dir ? this.toggle(path, cx) : markdown ? this.openMarkdownFile(path, e) : this.show(path, cx))
 +        .when(markdown, el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMarkdownMenu(path); }))
          .child(entry.dir ? svg(`mods/my-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-@@ -269,3 +312,3 @@
+@@ -269,3 +315,3 @@
    render(cx) {
 -    if (key() !== this.context?.key) this.refresh(cx);
 +    if (key(this.context) !== this.context?.key) this.refresh(cx);

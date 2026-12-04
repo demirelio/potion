@@ -6,7 +6,7 @@ import { space, pane } from "./helpers.mjs";
 const { openMarkdown, besideAt, registerPane, paneOf, rememberRecent } = await import("../mods/potion/open.js");
 const { spiralSpot } = await import("../mods/potion/beside.js");
 
-const PANES = "potion.panes", RECENT = "potion.recent";
+const PANES = "potion.panes", RECENT = "potion.recent", GOTO = "potion.goto";
 const tab = (id, more = {}) => ({ id, name: id, active: false, zoomed: false, status: null, ...more });
 const inSpace = (id, ...tabs) => space(id, id, { tabs: tabs.map(t => tab(t)) });
 const mdPane = (id, tabId) => pane(id, tabId, null, { terminal: null, mod: "potion" });
@@ -98,6 +98,36 @@ test("place pane: the file already shown in the anchor's tab, by the anchor itse
   calls.run.length = 0;
   openMarkdown({ file: "/a/b.md", place: "pane", pane: "p3" });
   assert.deepEqual(calls.run, [["pane.focus", { pane: "p3" }]]);
+});
+
+test("a line goes into the props of the pane or tab it opens; without one the props are as they were", () => {
+  state.spaces = [inSpace("s1", "tb1")];
+  state.panes = [shell("p1", "tb1")];
+  openMarkdown({ file: "/n/a.md", place: "pane", pane: "p1", line: 40 });
+  openMarkdown({ file: "/n/b.md", place: "tab", space: "s1", line: 40 });
+  openMarkdown({ file: "/n/c.md", place: "pane", pane: "p1", line: null });
+  assert.deepEqual(calls.run, [
+    ["pane.split", { direction: "right", pane: "p1", mod: "potion", props: { file: "/n/a.md", machine: null, line: 40 } }],
+    ["tab.new", { name: "b.md", space: "s1", mod: "potion", props: { file: "/n/b.md", machine: null, line: 40 } }],
+    split("p1", "/n/c.md"),
+  ]);
+  assert.equal(stored(GOTO), undefined, "a new pane takes its line from its props");
+});
+
+test("place pane: a pane already showing the file gets the focus, then a goto request for the line, numbered after the last one", () => {
+  state.spaces = [inSpace("s1", "tb1")];
+  state.panes = [shell("p1", "tb1"), mdPane("m1", "tb1")];
+  state.shared[PANES] = { m1: ":/n/a.md" };
+  state.shared[GOTO] = { pane: "elsewhere", line: 3, n: 6 };
+  openMarkdown({ file: "/n/a.md", place: "pane", pane: "p1", line: 80 });
+  assert.deepEqual(calls.run, [["pane.focus", { pane: "m1" }]]);
+  assert.deepEqual(stored(GOTO), { pane: "m1", line: 80, n: 7 });
+  assert.deepEqual(calls.order, ["run", "setShared", "setShared"]);
+  openMarkdown({ file: "/n/a.md", place: "pane", pane: "p1" });
+  assert.deepEqual(stored(GOTO), { pane: "m1", line: 80, n: 7 }, "no line, no request");
+  delete state.shared[GOTO];
+  openMarkdown({ file: "/n/a.md", place: "pane", pane: "p1", line: 2 });
+  assert.deepEqual(stored(GOTO), { pane: "m1", line: 2, n: 1 }, "the first request");
 });
 
 test("place pane: the file shown in another tab does not count: this tab gets its own pane", () => {

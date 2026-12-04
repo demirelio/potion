@@ -401,7 +401,8 @@ press on one goes no further, so the text under it keeps its selection.
 - **Commands.** `tab.new`, `pane.split` (`direction: "right"`), `pane.focus`, `space.select`, `tab.select`.
 - **Shared state.** `potion.panes` (pane id → `<machine>:<path>`), `potion.recent` (the last 30 files), `potion.modes`
   (each file's last view, the last 200), `potion.picker` (the open picker's overlay), `potion.imageFolder` (where the
-  last picture came from); for the pane-header integration `potion.heads` and `potion.toggle`. On `globalThis`:
+  last picture came from), `potion.goto` (`{ pane, line, n }`: an opener asks a pane that already shows the file to go
+  to a line); for the pane-header integration `potion.heads` and `potion.toggle`. On `globalThis`:
   `potion.keys.11` and `potion.keys.rebound`.
 - **Files it writes**, all on this computer: the file being edited; a new note; `<appHome>/data/potion/diagrams/`
   (`<key>.mmd`, `<key>.png`, `<key>.json`, `config-<hash>.json`); `<appHome>/data/potion/images/` (every picture

@@ -15,6 +15,8 @@ export class EditorState {
   }
   value() { return this.text; }
   set_value(next) { this.text = String(next); }
+  selected_range() { return this.selection ?? { start: 0, end: 0 }; }
+  set_selected_range(range) { this.selection = { start: range.start, end: range.end }; }
   on(event, handler) { this.handlers[event] = handler; return true; }
   release() { this.released = true; }
 }
