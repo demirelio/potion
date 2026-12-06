@@ -1,6 +1,10 @@
-import test, { beforeEach, mock } from "node:test";
+import test, { after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { state, calls, reset } from "./mocks/herdr.mjs";
 import { files, log, hold } from "./mocks/fs.mjs";
 import { all, find, textOf, fire } from "./mocks/element.mjs";
@@ -113,6 +117,64 @@ function slowWrites() {
   }));
   return pending;
 }
+
+const MACHINES = mkdtempSync(join(tmpdir(), "devbox-"));
+after(() => rmSync(MACHINES, { recursive: true, force: true }));
+let machinesMade = 0;
+function devbox(text) {
+  const dir = join(MACHINES, String(++machinesMade)), running = new Set(), here = { exec: state.exec, read: state.readTextFile };
+  mkdirSync(dir);
+  const box = { dir, file: join(dir, "note.md"), asked: [], waiting: [], holding: false, down: false };
+  const runThere = (command, args) => {
+    const answer = new Promise((done, fail) => execFile(command, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== "number") fail(error);
+      else done({ code: error ? error.code : 0, stdout, stderr });
+    }));
+    running.add(answer);
+    answer.then(() => running.delete(answer), () => running.delete(answer));
+    return answer;
+  };
+  state.readTextFile = async (path, options) => {
+    if (!options?.on) return here.read(path, options);
+    if (box.down) throw new Error("devbox is unreachable");
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  };
+  state.exec = (command, args, options) => {
+    if (!options?.on) return here.exec(command, args, options);
+    box.asked.push(command === "sh" ? args[3] : command);
+    if (box.down) return Promise.reject(new Error("devbox is unreachable"));
+    if (!box.holding) return runThere(command, args);
+    return new Promise((done, fail) => box.waiting.push(() => runThere(command, args).then(done, fail)));
+  };
+  box.settle = async () => {
+    do { await Promise.allSettled([...running]); await flush(); } while (running.size);
+  };
+  box.release = async (i = 0) => {
+    assert.ok(box.waiting.length > i, "a call is waiting there");
+    await box.waiting.splice(i, 1)[0]();
+    await box.settle();
+  };
+  box.cat = () => readFileSync(box.file, "utf8");
+  box.put = next => writeFileSync(box.file, next);
+  if (text !== undefined) box.put(text);
+  return box;
+}
+const REMOTE_PAUSE = 1000;
+const onDevbox = async (box, sizes) => {
+  const m = await mount({ file: box.file, machine: "devbox" });
+  if (sizes) { viewportOf(m); await heights(m, sizes); }
+  return m;
+};
+async function mountReadOnly(options = {}) {
+  const refused = options.disk ?? state.disk.get(options.file ?? FILE);
+  TextareaState.prototype.set_value = function (next) {
+    if ((typeof next === "string" ? next : next.text) === refused) throw new Error("invalid utf-8");
+    return Object.getPrototypeOf(TextareaState.prototype).set_value.call(this, next);
+  };
+  try { return await mount(options); } finally { delete TextareaState.prototype.set_value; }
+}
+const pollTick = async (m, box) => { m.cx.timers.find(t => !t.once && !t.cancelled).fn(m.cx); await box.settle(); };
+const pauseThere = async (m, box) => { await fire_timers(m.cx, { ms: REMOTE_PAUSE }); await box.settle(); };
 
 // Every element with a handler, hover, tooltip, scroll or focus has an id, and ids are unique.
 function audit(tree) {
@@ -1369,73 +1431,287 @@ test("with no window (herdr-app check) the poll reads as it always did", async (
   assert.equal(m.view.text, "two\n");
 });
 
-test("a file on another machine opens in Reading, shows Read-only, is polled every 5 s, and is never written", async () => {
-  state.shared["potion.modes"] = { [fileKey("devbox", FILE)]: "markdown" };
-  state.disk.set(FILE, "remote text\n\n- [ ] a task\n");
-  const m = await mount({ machine: "devbox" });
-  assert.equal(m.view.mode, "reading", "whatever was remembered");
-  assert.equal(m.status(), "Read-only · devbox");
-  assert.deepEqual(calls.readTextFile[0], { path: FILE, options: { on: "devbox" } });
-  assert.equal(calls.watchFolder.length, 0, "only this computer's folders can be watched");
-  assert.deepEqual(m.cx.timers.filter(t => !t.once).map(t => t.ms), [5000]);
-  let t = m.tree();
-  assert.match(textOf(must(t, "md-footer")), /devbox:\/n\/docs\/note\.md/);
-  assert.doesNotMatch(textOf(must(t, "md-toolbar")), /devbox|\/n\/docs/, "the place is in the footer, not the toolbar");
-  const box = must(t, `md-task-${keyAt(m, 1)}`);
-  assert.deepEqual([box.style.cursor_pointer, box.style.cursor_default], [undefined, true], "a checkbox that does nothing keeps the default cursor");
+test("a file on another machine opens in the state it was last in, with its source in a field to type in; the footer names the machine and says Saved", async () => {
+  const box = devbox("remote text\n");
+  state.shared["potion.modes"] = { [fileKey("devbox", box.file)]: "markdown" };
+  const m = await onDevbox(box);
+  assert.equal(m.view.mode, "markdown");
+  const t = m.tree();
+  assert.equal(all(must(t, "md-source"), n => n.kind === "textarea")[0]?.state, m.view.source);
+  assert.equal(all(t, n => n.kind === "editor").length, 0, "no read-only viewer");
+  assert.equal(m.view.source.focused, true);
+  assert.equal(m.status(), "Saved");
+  assert.ok(textOf(must(t, "md-footer")).includes(`devbox:${box.file}`));
+  assert.doesNotMatch(textOf(t), /Read-only/);
+  assert.doesNotMatch(textOf(must(t, "md-toolbar")), /devbox/, "the place is in the footer, not the toolbar");
   audit(t);
-
-  viewportOf(m);
-  await heights(m, { 0: 24, 1: 30 });
-  assert.equal(m.view.hit({ x: 92 + 12, y: 28 + 24 + 14 + 12 })?.on, "task", "the press below is on the box");
-  await clickAt(m, { x: 92 + 12, y: 28 + 24 + 14 + 12 });
-  assert.equal(m.view.text, "remote text\n\n- [ ] a task\n", "the box does not tick");
-
-  await m.click("md-markdown");
-  assert.equal(m.view.mode, "markdown", "the toggle shows the source");
-  t = m.tree();
-  const code = all(must(t, "md-source"), n => n.kind === "editor")[0];
-  assert.equal(code.state, m.view.viewer);
-  assert.deepEqual(m.view.viewer.options, { language: "markdown", readonly: true, line_numbers: false, folding: false, soft_wrap: true, font_family: "Mono", font_size: 13.5 });
-  assert.equal(m.view.viewer.value(), "remote text\n\n- [ ] a task\n");
-  assert.equal(all(t, n => n.kind === "textarea").length, 0, "nothing to type in");
-  await m.key("cmd-e");
-  for (const name of ["edit", "split", "toggle", "save"]) await m.send(name);
-  assert.equal(m.view.source.focused, false);
-  m.view.source.edit("hacked", m.cx); // even if something typed into the source field
-  await m.key("cmd-s");
-  await fire_timers(m.cx);
-  assert.equal(m.view.text, "remote text\n\n- [ ] a task\n");
-  assert.deepEqual(calls.setShared.filter(([k]) => k === "potion.modes"), [], "its state is not remembered");
-
-  state.disk.set(FILE, "remote changed");
-  m.cx.timers.find(x => !x.once).fn(m.cx);
-  await flush();
-  assert.equal(m.view.text, "remote changed", "the poll brought the change in");
-  assert.equal(m.view.viewer.value(), "remote changed");
-  await m.send("reading");
-  assert.equal(viewAt(m, 0).markdown, "remote changed");
-  await m.view.close(m.cx);
-  assert.equal(calls.writeTextFile.length, 0, "never, by any route");
+  m.view.source.focused = false;
+  await m.send("focus");
+  assert.equal(m.view.source.focused, true, "potion.focus gives the source the keyboard");
 });
 
-test("a remote file that is deleted says so without offering to save; an empty remote note offers no writing", async () => {
-  state.disk.set(FILE, "x");
-  const m = await mount({ machine: "devbox" });
-  state.disk.delete(FILE);
-  m.cx.timers.find(x => !x.once).fn(m.cx);
-  await flush();
+test("a file on another machine remembers its state under its machine, and Markdown gives the source the keyboard", async () => {
+  const box = devbox("remote text\n");
+  const m = await onDevbox(box);
+  assert.equal(m.view.mode, "reading");
+  await m.send("markdown");
+  assert.deepEqual(state.shared["potion.modes"], { [fileKey("devbox", box.file)]: "markdown" });
+  assert.equal(m.view.source.focused, true);
+});
+
+test("a file on another machine is read there and polled every 5 s: no folder of that machine is watched, Herdr's own is for keys.json", async () => {
+  const box = devbox("remote text\n");
+  const m = await onDevbox(box);
+  assert.deepEqual(calls.readTextFile[0], { path: box.file, options: { on: "devbox" } });
+  assert.deepEqual(calls.watchFolder, [state.appHome]);
+  assert.deepEqual(m.cx.timers.filter(t => !t.once).map(t => t.ms), [5000]);
+});
+
+test("typing on the page of a note on another machine saves it there once typing pauses for a second, over the text last read, and nothing on this computer", async () => {
+  const box = devbox("Hello\n\nBye\n");
+  const m = await onDevbox(box, { 0: 24, 1: 24 });
+  await openBlock(m, 0, 5);
+  typed(m, " there");
+  await fire_timers(m.cx, { ms: 700 });
+  await box.settle();
+  assert.deepEqual([box.cat(), box.asked], ["Hello\n\nBye\n", []], "the local pause is not long enough");
+  await pauseThere(m, box);
+  assert.equal(box.cat(), "Hello there\n\nBye\n");
+  assert.deepEqual(box.asked, ["once"]);
+  assert.equal(calls.writeTextFile.length, 0);
+  assert.equal(m.status(), "Saved");
+});
+
+test("a task ticked on a note on another machine is saved there at once", async () => {
+  const box = devbox("remote text\n\n- [ ] a task\n");
+  const m = await onDevbox(box, { 0: 24, 1: 30 });
+  assert.equal(must(m.tree(), `md-task-${keyAt(m, 1)}`).style.cursor_pointer, true);
+  await clickAt(m, { x: 92 + 12, y: 28 + 24 + 14 + 12 });
+  await box.settle();
+  assert.equal(box.cat(), "remote text\n\n- [x] a task\n");
+});
+
+test("a table cell typed in on a note on another machine is saved there", async () => {
+  const box = devbox(CELLS_DOC);
+  const m = await onDevbox(box, CELLS_SIZES);
+  const cell = await pressCell(m, keyAt(m, 1), 1, 1, 2);
+  cell.type("3", m.cx);
+  await pauseThere(m, box);
+  assert.equal(box.cat(), CELLS_DOC.replace("| 12 |", "| 123 |"));
+});
+
+test("the Markdown source of a note on another machine is saved there once typing pauses", async () => {
+  const box = devbox("old\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("new words\n");
+  await pauseThere(m, box);
+  assert.equal(box.cat(), "new words\n");
+});
+
+test("a note on another machine keeps its byte order mark and CRLF line ends when saved there", async () => {
+  const box = devbox(`${BOM}# Plan\r\n\r\nfirst step\r\n`);
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("# Plan\n\nfirst step\nsecond\n");
+  await pauseThere(m, box);
+  assert.equal(box.cat(), `${BOM}# Plan\r\n\r\nfirst step\r\nsecond\r\n`);
+});
+
+test("one save at a time there: typing while a save is out starts no second one, and the one save after it carries the newest text", async () => {
+  const box = devbox("Hello\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  box.holding = true;
+  await m.type("Hello one\n");
+  await fire_timers(m.cx, { ms: REMOTE_PAUSE });
+  assert.deepEqual(box.asked, ["once"]);
+  await m.type("Hello one two\n");
+  await fire_timers(m.cx, { ms: REMOTE_PAUSE });
+  await m.key("cmd-s");
+  assert.deepEqual(box.asked, ["once"], "no second save while one is out");
+  assert.equal(m.status(), "Saving…");
+  await box.release();
+  assert.deepEqual([box.cat(), m.status()], ["Hello one\n", "Unsaved"]);
+  box.holding = false;
+  await pauseThere(m, box);
+  assert.equal(box.cat(), "Hello one two\n");
+  assert.deepEqual(box.asked, ["once", "once"]);
+});
+
+test("a note near the 1 MiB limit is saved there in pieces; typing meanwhile starts no second save and loses no key", async () => {
+  const big = `${"x".repeat(99)}\n`.repeat(9000);
+  const box = devbox(big);
+  state.shared["potion.modes"] = { [fileKey("devbox", box.file)]: "markdown" };
+  const m = await onDevbox(box);
+  box.holding = true;
+  await m.type(`start\n${big}`);
+  await fire_timers(m.cx, { ms: REMOTE_PAUSE });
+  await box.release();
+  await box.release();
+  await m.type(`start\n${big}end\n`);
+  await fire_timers(m.cx, { ms: REMOTE_PAUSE });
+  while (box.waiting.length) await box.release();
+  assert.deepEqual(box.asked, ["look", ...Array(30).fill("part"), "done"], "one save of 31 pieces, nothing else");
+  assert.equal(box.cat(), `start\n${big}`);
+  box.holding = false;
+  await pauseThere(m, box);
+  assert.equal(box.cat(), `start\n${big}end\n`);
+});
+
+test("a save refused there because the file changed is the Changed on disk question, and Keep mine saves over it there", async () => {
+  const box = devbox("one\n\ntwo\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("one mine\n\ntwo\n");
+  box.put("one theirs\n\ntwo\n");
+  await pauseThere(m, box);
+  assert.equal(m.status(), "Conflict");
+  assert.match(m.banner(), /^Changed on disk/);
+  assert.equal(box.cat(), "one theirs\n\ntwo\n");
+  await m.click("md-keep-mine");
+  await box.settle();
+  assert.deepEqual([box.cat(), m.status()], ["one mine\n\ntwo\n", "Saved"]);
+});
+
+test("Load theirs on a note on another machine takes the text there and writes nothing", async () => {
+  const box = devbox("one\n\ntwo\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("one mine\n\ntwo\n");
+  box.put("one theirs\n\ntwo\n");
+  await pauseThere(m, box);
+  const asked = box.asked.length;
+  await m.click("md-load-theirs");
+  await pauseThere(m, box);
+  assert.deepEqual([m.view.text, box.cat(), m.status()], ["one theirs\n\ntwo\n", "one theirs\n\ntwo\n", "Saved"]);
+  assert.equal(box.asked.length, asked);
+});
+
+test("a save that can't reach the machine is named in the footer and the banner, the text stays unsaved, and a save once it is back goes through", async () => {
+  const box = devbox("old\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  box.down = true;
+  await m.type("typed offline\n");
+  await pauseThere(m, box);
+  assert.equal(m.status(), "Not saved on devbox");
+  assert.equal(must(m.tree(), "md-status").style.tooltip, "devbox is unreachable");
+  assert.equal(m.banner(), "Couldn't save on devbox devbox is unreachable");
+  assert.deepEqual([m.view.text, box.cat()], ["typed offline\n", "old\n"]);
+  box.down = false;
+  await m.type("typed offline, then online\n");
+  await pauseThere(m, box);
+  assert.deepEqual([box.cat(), m.status(), m.banner()], ["typed offline, then online\n", "Saved", ""]);
+});
+
+test("closing the pane less than a pause after typing saves there at once, in one call", async () => {
+  const box = devbox("old\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("typed just now\n");
+  const closing = m.view.close(m.cx);
+  assert.deepEqual(box.asked, ["once"], "begun at once, not after the pause");
+  await closing;
+  await box.settle();
+  assert.equal(box.cat(), "typed just now\n");
+  assert.deepEqual(box.asked, ["once"]);
+});
+
+test("closing while a save is out there: the close's try over that save's text is refused, its try over the old text lands, and the late save writes nothing over it", async () => {
+  const box = devbox("old\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  box.holding = true;
+  await m.type("one\n");
+  await fire_timers(m.cx, { ms: REMOTE_PAUSE });
+  await m.type("two\n");
+  const closing = m.view.close(m.cx);
+  assert.deepEqual(box.asked, ["once", "once"], "the save out, and the close's at once");
+  await box.release(1);
+  assert.deepEqual([box.asked, box.cat()], [["once", "once", "once"], "old\n"], "refused: the save out had not landed");
+  await box.release(1);
+  await closing;
+  assert.equal(box.cat(), "two\n");
+  await box.release(0);
+  assert.equal(box.cat(), "two\n", "the save out finds the file moved on");
+  assert.equal(box.asked.length, 3);
+});
+
+test("closing while a save is out there writes nothing over a change made there meanwhile", async () => {
+  const box = devbox("old\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  box.holding = true;
+  await m.type("one\n");
+  await fire_timers(m.cx, { ms: REMOTE_PAUSE });
+  await m.type("two\n");
+  box.put("theirs\n");
+  const closing = m.view.close(m.cx);
+  await box.release(1);
+  await box.release(1);
+  await closing;
+  await box.release(0);
+  assert.equal(box.cat(), "theirs\n");
+  assert.equal(box.asked.length, 3);
+});
+
+test("the poll merges a change made there into unsaved text clear of it, and then saves both there", async () => {
+  const box = devbox("one\n\ntwo\n\nthree\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("one mine\n\ntwo\n\nthree\n");
+  box.put("one\n\ntwo\n\nthree theirs\n");
+  await pollTick(m, box);
+  assert.deepEqual([m.view.text, m.view.source.value()], ["one mine\n\ntwo\n\nthree theirs\n", "one mine\n\ntwo\n\nthree theirs\n"]);
+  assert.equal(m.view.conflict, null);
+  await pauseThere(m, box);
+  assert.equal(box.cat(), "one mine\n\ntwo\n\nthree theirs\n");
+});
+
+test("the poll asks when a change made there touches the unsaved text, and nothing is written there", async () => {
+  const box = devbox("one\n\ntwo\n");
+  const m = await onDevbox(box);
+  await m.click("md-markdown");
+  await m.type("one mine\n\ntwo\n");
+  box.put("one theirs\n\ntwo\n");
+  await pollTick(m, box);
+  await pauseThere(m, box);
+  assert.match(m.banner(), /^Changed on disk/);
+  assert.deepEqual([box.cat(), box.asked], ["one theirs\n\ntwo\n", []]);
+});
+
+test("a note deleted on its machine gets the banner, and Save again writes it back there", async () => {
+  const box = devbox("kept\n");
+  const m = await onDevbox(box);
+  unlinkSync(box.file);
+  await pollTick(m, box);
   assert.equal(m.status(), "Deleted");
-  assert.match(m.banner(), /deleted or moved/);
-  assert.equal(find(m.tree(), "md-save-again"), null);
-  reset();
+  assert.equal(m.banner(), "This file was deleted or moved What is here is not saved anywhere else. Save again");
+  await m.click("md-save-again");
+  await box.settle();
+  assert.deepEqual([box.cat(), m.status(), m.banner()], ["kept\n", "Saved", ""]);
+});
+
+test("an empty note on another machine opens with a paragraph to type in, and what is typed is saved there", async () => {
+  const box = devbox("");
+  const m = await onDevbox(box);
+  assert.ok(m.view.activeKey && m.view.pending);
+  assert.equal(find(m.tree(), "md-note-empty"), null);
+  m.view.field.type("H", m.cx);
+  await pauseThere(m, box);
+  assert.equal(box.cat(), "H");
+});
+
+test("a page that can't be edited and holds nothing says the note is empty", async () => {
+  const m = await mount({ disk: "x" });
+  m.view.locked = "Read-only: unusual characters";
   state.disk.set(FILE, "");
-  const empty = await mount({ machine: "devbox" });
-  assert.equal(empty.view.mode, "reading");
-  const note = must(empty.tree(), "md-note-empty");
+  await m.touch([FILE]);
+  const note = must(m.tree(), "md-note-empty");
   assert.match(textOf(note), /This note is empty/);
   assert.deepEqual([note.style.text_color, note.style.items_center, note.style.justify_center], ["muted", true, true]);
-  assert.equal(find(empty.tree(), "md-start"), null);
+  assert.equal(find(m.tree(), "md-start"), null);
 });
 
 test("close() writes what is unsaved, over the text the file had", async () => {
@@ -1691,7 +1967,7 @@ test("a link with no pane to open beside opens a tab, in the space being looked 
 test("a mail link goes to the computer's opener, not to cx.open_url: open on macOS, xdg-open elsewhere, always on this computer", async () => {
   const asked = [];
   state.exec = async (command, args, options) => { asked.push({ command, args, options }); return { code: 0, stdout: "", stderr: "" }; };
-  state.disk.set(FILE, "[a](b)");
+  state.disk.set(FILE, CELL_LINK);
   const m = await mount({ machine: "devbox" }); // the file is on another machine; the mail program is here
   fire(viewAt(m, 0), "on_link_click", "mailto:a@b.co?subject=Hi%20there", m.cx);
   await flush();
@@ -1726,7 +2002,7 @@ test("a mail link that cannot be opened (no opener, or it fails) says so", async
 });
 
 test("a link to a markdown file from a file on another machine opens it on that machine", async () => {
-  state.disk.set(FILE, "[a](b)");
+  state.disk.set(FILE, CELL_LINK);
   state.spaces = [space("s1", "docs", { tabs: [tabOf("tb1", "Main")] })];
   state.panes = [mdPane("pa", "tb1")];
   farFocus("tb1");
@@ -2091,9 +2367,9 @@ test("diagrams: pending box, then the image, with the footer saying what is goin
 
 // DOC in a pane 1900 x 1000 (layout px) whose diagram the renderer draws `width` x `height` px at 2x (the stress
 // diagram by default: 2321 x 2722 natural), every block measured. The diagram's frame is then 1836 x 700.
-async function framed({ width = 4642, height = 5444, disk = DOC, viewH = 1000, i = 2, more = {}, file, machine } = {}) {
+async function framed({ width = 4642, height = 5444, disk = DOC, viewH = 1000, i = 2, more = {}, readOnly = false } = {}) {
   renderer({ width, height });
-  const m = await mount({ disk, file, machine });
+  const m = await (readOnly ? mountReadOnly : mount)({ disk });
   fire(must(m.tree(), "md-root"), "on_size_change", { width: 1900, height: viewH + 66 }, m.cx);
   viewportOf(m, 1900, viewH);
   await drawn(m);
@@ -2412,7 +2688,7 @@ test("the − % + group shows while the pointer is over the frame, kept on the p
   assert.equal(find(m.tree(), id), null, "gone when the pointer leaves");
 });
 
-test("the − % + group with a paragraph being edited keeps it being edited; on a file of another machine it works, and a double-click opens nothing", async () => {
+test("the − % + group with a paragraph being edited keeps it being edited; on a file that can't be edited it works, and a double-click opens nothing", async () => {
   const m = await framed();
   const key = keyAt(m, 2), para = keyAt(m, 1);
   await clickAt(m, PARA(m));
@@ -2422,7 +2698,7 @@ test("the − % + group with a paragraph being edited keeps it being edited; on 
   assert.deepEqual([m.view.viewOf(key).z, m.view.activeKey], [1, para]);
   reset();
   renderer({ width: 4642, height: 5444 });
-  const r = await mount({ file: "/home/dev/n.md", machine: "devbox", disk: DOC });
+  const r = await mountReadOnly({ disk: DOC });
   fire(must(r.tree(), "md-root"), "on_size_change", { width: 1900, height: 1066 }, r.cx);
   viewportOf(r, 1900, 1000);
   await drawn(r);
@@ -2622,9 +2898,9 @@ test("pictures: on a file of another machine local pictures show the error box a
   await doubleClickAt(m, onPicture(m));
   assert.deepEqual([m.view.activeKey, pickedNow(m)], [null, [keyAt(m, 1), 0]]);
   await clickAt(m, onPicture(m, 10, 2));
-  assert.deepEqual([m.cx.opened, pickedNow(m), floatButtons(m)], [[], [keyAt(m, 2), 0], ["copy", "open", "link"]]);
+  assert.deepEqual([m.cx.opened, pickedNow(m), floatButtons(m)], [[], [keyAt(m, 2), 0], ["comment", "change", "alt", "copy", "open", "link", "delete"]]);
   await cmdClickAt(m, onPicture(m, 10, 2));
-  assert.deepEqual(m.cx.opened, ["https://e.com/page"], "its link opens on a read-only file");
+  assert.deepEqual(m.cx.opened, ["https://e.com/page"]);
 });
 
 test("pictures: a narrower pane shrinks them to the column and the block's estimate follows; they are never enlarged", async () => {
@@ -3909,17 +4185,27 @@ test("a value a text block's field refuses leaves the file read-only: its text b
   assert.equal(m.view.activeKey, null, "a read-only page opens nothing");
 });
 
-test("a remote file opens nothing on a click and draws no fields", async () => {
+test("a note on another machine draws its text blocks as fields, and a click edits the one clicked", async () => {
   state.disk.set(FILE, "Plain words\n");
   const m = await mount({ machine: "devbox" });
   viewportOf(m, 900, 600);
   await heights(m, { 0: 24 });
   calibrate(m);
+  assert.equal(inputOf(m, 0).state, m.view.blockField(keyAt(m, 0)));
   hover(m, { x: X + 20, y: topOf(m, 0) + 5 });
   await clickAt(m, { x: X + 20, y: topOf(m, 0) + 5 });
-  assert.deepEqual([m.view.blockFields.size, m.view.activeKey], [0, null]);
-  await m.key("enter");
-  assert.equal(m.view.activeKey, null);
+  assert.equal(m.view.activeKey, keyAt(m, 0));
+});
+
+test("Cmd+Z on a note on another machine takes back what was typed", async () => {
+  const m = await mount({ machine: "devbox", disk: "Intro\n\nEnd\n" });
+  viewportOf(m, 900, 600);
+  await heights(m, { 0: 24, 1: 38 });
+  await openBlock(m, 0, 5);
+  typed(m, " text");
+  assert.equal(m.view.text, "Intro text\n\nEnd\n");
+  act(m, "mdb-undo");
+  assert.equal(m.view.text, "Intro\n\nEnd\n");
 });
 
 const editing =m => [m.view.activeKey, m.view.field.value(), m.view.field.selection];
@@ -4448,15 +4734,7 @@ test("ticking a box is an entry of its own, and the box is ticked back by Cmd+Z"
   assert.equal(state.disk.get(FILE), "Intro\n\n- [ ] task\n");
 });
 
-test("Cmd+Z changes nothing on a page that cannot be written: a remote file, or a typed note that went read-only", async () => {
-  state.disk.set(FILE, "Plain words\n");
-  const r = await mount({ machine: "devbox" });
-  await r.key("cmd-z");
-  act(r, "mdb-undo");
-  assert.equal(r.view.text, "Plain words\n");
-  assert.equal(calls.writeTextFile.length, 0);
-
-  reset();
+test("Cmd+Z changes nothing on a page that cannot be written: a typed note that went read-only", async () => {
   const m = await page("Intro\n\nEnd\n", { 0: 24, 1: 38 });
   await clickAt(m, { x: X + 2, y: topOf(m, 0) + 10 });
   const field = m.view.field, setValue = field.set_value.bind(field);
@@ -5000,9 +5278,8 @@ test("an empty block not written yet survives an agent's change elsewhere, and i
   assert.equal(m.view.text, "One\n\nMine\n\nTwo\n\nTheirs\n");
 });
 
-test("a remote file selects whole blocks for copying, and never removes them", async () => {
-  state.disk.set(FILE, "Zero\n\nOne\n\nTwo\n");
-  const m = await mount({ machine: "devbox" });
+test("a file that can't be edited selects whole blocks for copying, and never removes them", async () => {
+  const m = await mountReadOnly({ disk: "Zero\n\nOne\n\nTwo\n" });
   viewportOf(m, 900, 600);
   await heights(m, { 0: 24, 1: 38, 2: 38 });
   const on = i => ({ x: X + 60, y: topOf(m, i) + m.view.data.get(keyAt(m, i)).space + 5 }), vp = () => must(m.tree(), "md-viewport");
@@ -6583,12 +6860,46 @@ test("a drop with no picture in it gives a notice and changes nothing", async ()
 });
 
 test("a drop on a page that cannot be edited does nothing: no notice, no copy", async () => {
-  const m = await mount({ file: "/home/dev/n.md", machine: "devbox", disk: THREE });
+  const m = await mountReadOnly({ disk: THREE });
   viewportOf(m, 900, 600);
   files.set(`${DESKTOP}/a.png`, SHOT);
   drop(m, [`${DESKTOP}/a.png`]);
   await flush();
   assert.deepEqual([m.view.text, calls.notify, calls.exec], [THREE, [], []]);
+});
+
+test("a picture dropped on a note on another machine is not copied onto this computer: a notice says it can't be dropped there yet", async () => {
+  const m = await mount({ file: "/home/dev/n.md", machine: "devbox", disk: THREE });
+  viewportOf(m, 900, 600);
+  files.set(`${DESKTOP}/a.png`, SHOT);
+  drop(m, [`${DESKTOP}/a.png`]);
+  await flush();
+  assert.deepEqual([m.view.text, calls.exec, log.mkdir, log.writeFile], [THREE, [], [], []]);
+  assert.deepEqual(calls.notify, [{ title: "Pictures can't be dropped on a note on another machine yet", level: "info" }]);
+});
+
+test("/img on a note on another machine opens no file dialog: it writes an empty picture with its address box open", async () => {
+  const m = await mount({ file: "/home/dev/n.md", machine: "devbox", disk: THREE });
+  viewportOf(m, 900, 600);
+  await heights(m, { 0: 24, 1: 38, 2: 38 });
+  await emptied(m, 1);
+  typed(m, "/img");
+  act(m, "mdb-enter");
+  await flush();
+  assert.equal(m.view.text, "Intro\n\n![]()\n\nOutro\n");
+  assert.deepEqual([calls.exec, calls.notify], [[], []]);
+  assert.ok(find(m.tree(), "md-picture-box"));
+  assert.equal(m.view.addressField.focused, true);
+});
+
+test("Change picture on a note on another machine opens the address box, not the file dialog", async () => {
+  const m = await pictured(PICDOC, { file: "/home/dev/n.md", machine: "devbox" });
+  await clickAt(m, onPicture(m));
+  pictureButton(m, "change");
+  await flush();
+  assert.deepEqual(calls.exec.filter(c => c.command === "sh"), []);
+  assert.ok(find(m.tree(), "md-picture-box"));
+  assert.deepEqual([m.view.addressField.value(), m.view.addressField.focused], ["a.png", true]);
 });
 
 test("/table writes a 3-column table with one empty row and puts the caret in the first header cell's field, 'Column 1' selected; Tab then selects 'Column 2'", async () => {
@@ -6809,11 +7120,16 @@ test("with the menu shut, Enter splits, Escape stops editing, Tab nests, mdb-dow
   assert.equal(n.view.activeKey, keyAt(n, 2), "the key-up edge crosses");
 });
 
-test("no menu on a file from another machine, after the file went read-only, in the Markdown state, or when the key table could not be installed", async () => {
-  const remote = await mount({ machine: "devbox", disk: "Hello\n" });
-  remote.view.field.type("/", remote.cx);
-  assert.deepEqual([remote.view.slash, find(remote.tree(), "md-slash")], [null, null], "remote");
-  reset();
+test("the slash menu opens on a note on another machine", async () => {
+  const m = await mount({ machine: "devbox", disk: THREE });
+  viewportOf(m, 900, 600);
+  await heights(m, { 0: 24, 1: 38, 2: 38 });
+  await emptied(m, 1);
+  typed(m, "/");
+  assert.ok(menuOf(m));
+});
+
+test("no menu after the file went read-only, in the Markdown state, or when the key table could not be installed", async () => {
   const m = await page("Hello\n\nNext\n", { 0: 24, 1: 38 });
   await openBlock(m, 0, 5);
   typed(m, " /");
@@ -6922,7 +7238,7 @@ test("a potion.goto request in Markdown puts the source caret at the start of it
   assert.deepEqual(m.view.source.selection, { start: at, end: at });
 });
 
-test("a potion.goto request for a file on another machine: the page scrolls, and the read-only Markdown view's caret goes to the line", async () => {
+test("a potion.goto request for a file on another machine: the page scrolls, and in Markdown the source caret goes to the line", async () => {
   const { m, goto } = await paneAOf(FILE, TWELVE, "devbox");
   viewportOf(m, 900, 300);
   await twelveHeights(m);
@@ -6932,7 +7248,7 @@ test("a potion.goto request for a file on another machine: the page scrolls, and
   assert.equal(m.view.mode, "markdown");
   await goto("pa", paragraphLine(2), 2);
   const at = TWELVE.indexOf("Paragraph 2");
-  assert.deepEqual(m.view.viewer.selected_range(), { start: at, end: at });
+  assert.deepEqual(m.view.source.selection, { start: at, end: at });
 });
 
 test("a potion.goto request that comes before the file is read takes the copy to its line once it is", async () => {
@@ -7960,7 +8276,7 @@ test("Edit opens the block with the marked text selected and the box holding the
 });
 
 test("a file that can't be edited shows the card without Edit and Resolve", async () => {
-  const m = await mount({ machine: "devbox", disk: "A {==b==}{>>first<<} c.\n" });
+  const m = await mountReadOnly({ disk: "A {==b==}{>>first<<} c.\n" });
   viewportOf(m, NARROW_PANE);
   await heights(m, { 0: 24 });
   await clickCount(m, 0);
@@ -8604,9 +8920,9 @@ test("every text block near the page is drawn by a field of its own, holding its
   assert.deepEqual([0, 1, 4, 5].map(i => viewAt(m, i, t)), [undefined, undefined, undefined, undefined], "no TextView draws a text block");
   audit(t);
   reset();
-  const remote = await mount({ machine: "devbox", disk: doc });
-  viewportOf(remote);
-  assert.deepEqual([remote.view.blockFields.size, viewAt(remote, 0).markdown], [0, "A **big** title"], "a file on another machine: drawn as text");
+  const readOnly = await mountReadOnly({ disk: doc });
+  viewportOf(readOnly);
+  assert.deepEqual([readOnly.view.blockFields.size, viewAt(readOnly, 0).markdown], [0, "A **big** title"], "a file that can't be edited: drawn as text");
 });
 
 test("blocks get their fields as they come within a screen of the page, and a block that leaves the window lets its field go", async () => {
@@ -10899,7 +11215,7 @@ test("every code block's box starts with a strip holding its language chip at th
 });
 
 test("in a file that can't be edited the chip is the language's name alone, none without a language, and a press on it is a press on the block", async () => {
-  const m = await mount({ machine: "devbox", disk: "```js\nx\n```\n\n    plain\n" });
+  const m = await mountReadOnly({ disk: "```js\nx\n```\n\n    plain\n" });
   viewportOf(m);
   const t = m.tree(), chip = must(t, `md-chip-${keyAt(m, 0)}`);
   assert.deepEqual([textOf(chip).trim(), all(chip, n => n.kind === "svg").length, chip.hover, Boolean(chip.style.cursor_pointer), chip.style.w], ["JavaScript", 0, false, false, chipW("JavaScript", false)]);
@@ -11519,7 +11835,7 @@ test("in a narrow pane a commented code block, diagram and table each show their
 
 test("a file that can't be edited shows a block's comments without buttons, in the margin and in a narrow pane's card", async () => {
   const doc = "```\nx\n```\n\n{>>first<<}\n";
-  const m = await mount({ machine: "devbox", disk: doc });
+  const m = await mountReadOnly({ disk: doc });
   viewportOf(m, NARROW_PANE);
   await heights(m, { 0: CODE_H });
   const code = keyOfKind(m, "code");
@@ -11527,7 +11843,7 @@ test("a file that can't be edited shows a block's comments without buttons, in t
   const card = must(m.tree(), "md-notes-card");
   assert.deepEqual([textOf(must(card, "md-note-0")), find(card, "md-note-edit-0"), find(card, "md-note-resolve-0")], ["first", null, null]);
   reset();
-  const w = await mount({ machine: "devbox", disk: doc });
+  const w = await mountReadOnly({ disk: doc });
   viewportOf(w, WIDE_PANE);
   await heights(w, { 0: CODE_H });
   const key = keyOfKind(w, "code");
@@ -11617,7 +11933,7 @@ test("a code block's and a table's Comment button shows while the pointer is ove
   fire(must(m.tree(), "md-viewport"), "on_hover", false, m.cx);
   assert.equal(m.view.pointer, null);
   reset();
-  const r = await mount({ machine: "devbox", disk: CODE_AND_TABLE });
+  const r = await mountReadOnly({ disk: CODE_AND_TABLE });
   viewportOf(r);
   await heights(r, CODE_AND_TABLE_SIZES);
   hover(r, overBlock(r, keyOfKind(r, "code")));
@@ -11775,7 +12091,7 @@ test("Cmd+Alt+M comments the code block or diagram source being edited, and with
     act(m, "mdb-comment");
     assert.deepEqual([m.view.note?.kind, m.view.blockAdd], ["add", null], "in a paragraph it is the text comment");
     reset();
-    const r = await mount({ machine: "devbox", disk: BLOCK_NOTES });
+    const r = await mountReadOnly({ disk: BLOCK_NOTES });
     viewportOf(r, WIDE_PANE);
     await heights(r, NOTED_SIZES);
     const rc = keyOfKind(r, "code");
@@ -11809,7 +12125,7 @@ test("a diagram frame's Comment button: level with the − % + group, left of it
   fire(must(m.tree(), `md-frame-comment-${key}`), "on_mouse_down:left", press({ x: 5, y: 5 }), m.cx);
   assert.deepEqual([m.cx.stopped - stopped, m.view.blockAdd?.key], [1, key], "the button takes its own press too");
   reset();
-  const r = await framed({ file: "/home/dev/n.md", machine: "devbox" });
+  const r = await framed({ readOnly: true });
   hover(r, { x: 900, y: frameOn(r).top + 300 });
   assert.deepEqual([Boolean(find(r.tree(), `md-frame-tools-${keyAt(r, 2)}`)), buttonsIn(r.tree())], [true, []], "a file that can't be edited: zoom only");
   reset();
@@ -12311,9 +12627,9 @@ test("Reading draws a table's cell comments as highlighted text, notes and marks
   const state = await pressCell(m, table, 1, 1, 0);
   assert.equal(state.value(), "{==12==}{>>2026-11-16 20:51 \\| too big?<<}", "edited: the cell's text, its comment as written");
   reset();
-  const remote = await mount({ machine: "devbox", disk: CELL_DOC });
-  viewportOf(remote);
-  assert.deepEqual(cellViews(remote, keyOfKind(remote, "table")).map(v => v.markdown), [
+  const readOnly = await mountReadOnly({ disk: CELL_DOC });
+  viewportOf(readOnly);
+  assert.deepEqual(cellViews(readOnly, keyOfKind(readOnly, "table")).map(v => v.markdown), [
     `<mark color="${light}">Name</mark>`, "Size", "apple", `<mark color="${light}">12</mark>`, "pear", `<mark color="${light}">${POINT}</mark>`,
   ], "a file that can't be edited: each cell's TextView");
   reset();
@@ -12499,7 +12815,7 @@ const GRID_DOC = [
 ].join("\n");
 
 test("Reading draws a table as a grid of cells: no pipe and no delimiter row; each cell's text by a TextView of its own as a paragraph's where no field draws it, its comments highlighted without their notes, \\| as | in code too, a block start kept as text", async () => {
-  const r = await mount({ machine: "devbox", disk: GRID_DOC }), light = highlightColor(theme());
+  const r = await mountReadOnly({ disk: GRID_DOC }), light = highlightColor(theme());
   viewportOf(r);
   const rt = r.tree(), rtable = keyAt(r, 1);
   assert.deepEqual(cellViews(r, rtable, rt).map(v => v.markdown), [
@@ -12591,7 +12907,7 @@ test("a table kept as source: one whose rows hold more cells than its header, or
 });
 
 test("a file that can't be edited draws its tables as grids too, and a link clicked in a cell opens", async () => {
-  const m = await mount({ machine: "devbox", disk: GRID_DOC });
+  const m = await mountReadOnly({ disk: GRID_DOC });
   viewportOf(m);
   const table = keyAt(m, 1), link = cellViews(m, table).find(v => v.markdown.includes("https://e.com"));
   fire(link, "on_link_click", "https://e.com", m.cx);
@@ -12689,9 +13005,9 @@ test("cells are fields: every cell of a table row near the page has a field of i
   const irregular = await page("| a | b |\n|---|---|\n| c | d | e |\n\nEnd\n", { 0: 100, 1: 38 });
   assert.deepEqual([liveCells(irregular), irregular.view.data.get(keyAt(irregular, 0)).look], [0, "boxed"], "kept as source");
   reset();
-  const remote = await mount({ machine: "devbox", disk: CELLS_DOC });
-  viewportOf(remote);
-  assert.deepEqual([liveCells(remote), cellViews(remote, keyAt(remote, 1)).length], [0, 6], "a file on another machine: TextViews");
+  const readOnly = await mountReadOnly({ disk: CELLS_DOC });
+  viewportOf(readOnly);
+  assert.deepEqual([liveCells(readOnly), cellViews(readOnly, keyAt(readOnly, 1)).length], [0, 6], "a file that can't be edited: TextViews");
 });
 
 test("a 500-row table gets fields for its rows within a screen of the page, at most 240 a pass and the rest in the next; rows more than three screens away let theirs go", async () => {
@@ -13686,7 +14002,7 @@ test("a table whose dashes add up to more than its room is drawn that wide, clip
   scroll(m, { x: leftOf(m) + 100, y: 2 }, -40, 0, { touch_phase: "started" });
   assert.equal(panNow(m, table), d.grid.w - room, "a gesture off the table leaves it");
   reset();
-  const r = await mount({ machine: "devbox", disk: WIDE_DOC });
+  const r = await mountReadOnly({ disk: WIDE_DOC });
   viewportOf(r);
   await heights(r, WIDE_SIZES);
   const rd = r.view.data.get(keyAt(r, 1));
@@ -13735,7 +14051,7 @@ test("in a file that can be edited, the pointer within 4 px of a line between tw
   hover(m, lineOn(m, 1, 0, -30));
   assert.equal(lineEl(), null, "inside a cell");
   reset();
-  const r = await mount({ machine: "devbox", disk: CELLS_DOC });
+  const r = await mountReadOnly({ disk: CELLS_DOC });
   viewportOf(r);
   await heights(r, CELLS_SIZES);
   hover(r, lineOn(r, 1, 0));

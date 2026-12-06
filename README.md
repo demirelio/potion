@@ -123,7 +123,8 @@ blocks, not as one lump of text.
 ### Good to know
 
 - It saves as you type.
-- Files on another machine open read-only for now.
+- Files on another machine are edited and saved there too, a second after you stop typing. Their pictures aren't
+  shown or added yet.
 - Files over 1 MiB are not opened.
 
 ## Install

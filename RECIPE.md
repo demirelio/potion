@@ -30,8 +30,8 @@ else `JetBrains Mono`). Colors here are theme names.
   | Title | Detail | Buttons |
   |---|---|---|
   | Changed on disk | This file was saved by something else while you had unsaved changes. | **Keep mine**, **Load theirs** |
-  | This file was deleted or moved | What is here is not saved anywhere else. (`Couldn't save it again: <why>` after a failed try) | **Save again** (none for a file on another machine) |
-  | Couldn't save | the error | none |
+  | This file was deleted or moved | What is here is not saved anywhere else. (`Couldn't save it again: <why>` after a failed try) | **Save again** |
+  | Couldn't save (`Couldn't save on <machine>` for another machine) | the error | none |
 
 - **The page** (Reading), scrolling: one column at most 780 px wide with its padding (32 across, 28 above, 160 below),
   centred in the pane. Blocks are 14 px apart, 8 after a heading, 6 between items of one list and between an item and
@@ -114,10 +114,11 @@ else `JetBrains Mono`). Colors here are theme names.
     rounded 3, `border` (`muted` on hover and while dragged).
   - An empty file that can't be edited says "This note is empty." in the middle, in `muted`.
 - **The source** (Markdown view): the whole file in one soft-wrapped field, mono 13.5 px, at most 860 px wide, centred,
-  padding 24 by 16. A file on another machine shows in a read-only code view instead.
+  padding 24 by 16.
 - **Footer**, 26 px, padding 14 across, gap 12, a 1 px line over it, 11.5 px `dim`: the save state (`Saved`; `Unsaved`
-  in `muted` after a 6 px `accent` dot; `Saving…` in `muted`; `Conflict`, `Deleted` or `Not saved` (its tooltip the
-  error) in `blocked`; `Read-only · <machine>` or `Read-only: unusual characters` in `muted`), `N words · N lines`,
+  in `muted` after a 6 px `accent` dot; `Saving…` in `muted`; `Conflict`, `Deleted` or `Not saved` (`Not saved on
+  <machine>` for another machine; its tooltip the error) in `blocked`; `Read-only: unusual characters` in `muted`),
+  `N words · N lines`,
   `N comments` (in Reading, when there are any), the diagrams (`N diagrams`, then `· N errors`; `Drawing diagrams…`;
   `Diagrams need the mermaid renderer: run install.sh`; `Diagrams need Node.js`), and at the right, cut, the path with
   `~` for the home folder (`<machine>:<path>` for another machine).
@@ -189,8 +190,7 @@ press on one goes no further, so the text under it keeps its selection.
 - **The row that makes a file**, above the list and never scrolled: 38 px, 8 px in, padding 8, gap 10, rounded 8,
   12.8 px: a 24 px square (rounded 6, `accent` at 16 % alpha) holding a 14 px file-plus in `accent`, then **New note**
   (medium) and in 11.5 px `dim` the name it will get (`untitled.md`, else `untitled-2.md` …); or, for a typed name no
-  listed file has, **Create** and the name (semibold `accent`). On another machine it is `dim` and says `Creating
-  files on <machine> isn't supported yet`. A 1 px `border` line under it, 14 px in.
+  listed file has, **Create** and the name (semibold `accent`). A 1 px `border` line under it, 14 px in.
 - **The list**, 8 px in: rows 30 px, padding 10, gap 9, rounded 7, 12.8 px: a 15 px Markdown icon, the file name
   (medium, at most 300 px), its folder (11.5 px `dim`) and at the right an 18 px pill (padding 7, 10.5 px medium):
   `open` (a 1 px `accent` border, `accent` text) for a file shown in a Markdown pane of the focused tab, `recent`
@@ -337,8 +337,16 @@ press on one goes no further, so the text under it keeps its selection.
   it goes. With unsaved edits their change is merged into yours and saved when the two lie apart; when they overlap or
   touch, the banner offers **Keep mine** (writes yours over theirs) and **Load theirs**. A deleted or moved file gets
   its banner, and Save again writes the text back. A picture file the watcher reports is read again and swapped in.
-- **Another machine.** A file on another machine opens read-only in Reading, is read again every 5 s, and a click
-  never edits; its pictures are not shown, except web ones.
+- **Another machine.** A file on another machine is edited as a local one and read again every 5 s, through the same
+  take-or-merge path. It is saved there by `remote.js` (from Power Tools' File Editor): an `sh` script run with
+  `exec(..., { on })`, its values as arguments. A text and an expected text of up to 30,000 UTF-16 units each go in
+  one call (`once`): the machine compares `printf %s "$expected" | cksum` with the file's `cksum`, refuses on a
+  mismatch, else writes. A longer one reads the file's `cksum` and text (`look`), refuses when the text is not what the
+  page last read, sends the text in pieces of 30,000 UTF-16 units (`part`), and with the last (`done`) refuses when
+  the checksum moved. A refusal is `Stale`, which becomes the Changed on disk question. Both write into the file with
+  `cat >`. Its saves wait for 1 s without typing, one at a time. The picker creates a note there with
+  `mkdir -p` and a save expecting no file. Its pictures are not shown, except web ones, and none is copied there:
+  Image and Change picture open the address box, and a drop says so.
 - **Commands.** `potion.save`, `potion.toggle`, `potion.reading`, `potion.markdown` and `potion.focus` reach a shown
   pane.
 
@@ -366,7 +374,7 @@ press on one goes no further, so the text under it keeps its selection.
     field's tokens), `restyle.js`, `mend.js`, `seams.js` and `format.js` (marks, keys, splits, joins, copy and paste
     that keep formatting), `links.js`, `comments.js`, `blocknotes.js`, `tables.js`, `grid.js`, `geometry.js` (every
     size and place), `history.js` (undo and the merge), `slash.js`, `languages.js`, `colors.js`, `imagesize.js`,
-    `entities.js`, `lib.js`. Then `open.js`, `diagrams.js`, `images.js`, `pick.js` and `keys.js`.
+    `entities.js`, `lib.js`. Then `open.js`, `diagrams.js`, `images.js`, `pick.js`, `keys.js` and `remote.js`.
   - `potion-beside` (`{ "place": "none", "title": "Potion beside", "overlay": { "kind": "popup", "frame": "none",
     "width": 2, "height": 2 } }`): `cmd-shift-m` opens it as an unseen popup; on its first timer tick it closes itself
     and opens `{ mod: "potion", kind: "dialog", width: 560, height: 460, props: { action: "open", place: "pane" } }`,
@@ -394,8 +402,7 @@ press on one goes no further, so the text under it keeps its selection.
   `cursor_col_resize`. From `gpui-base`: `v_flex`, `h_flex`, `Input` and `InputState`, `Textarea` and `TextareaState`
   with tokens (`.token(…)` draws them, `on_token_click`, `set_value({ text, tokens })`, `tokens()`,
   `selected_range`, `set_selected_range`, `set_auto_grow`, `set_soft_wrap`; the `change`, `submit`, `focus` and `blur`
-  events), `TextView.markdown` (blocks away from the view, read-only files, HTML blocks), and `Editor` with
-  `EditorState` (the read-only source of a file on another machine). From `cx`: `focus_handle`, `timer.after`,
+  events), and `TextView.markdown` (blocks away from the view, read-only files, HTML blocks). From `cx`: `focus_handle`, `timer.after`,
   `timer.every`, `spawn`, `notify`, `new`, `bind_keys`, `write_to_clipboard`, `read_from_clipboard`, `open_url`,
   `theme().typography.sans`.
 - **Commands.** `tab.new`, `pane.split` (`direction: "right"`), `pane.focus`, `space.select`, `tab.select`.
@@ -444,8 +451,9 @@ press on one goes no further, so the text under it keeps its selection.
 
 ## Watch out
 
-- **The file is the truth.** `writeTextFile(path, text, expected)` writes only over the text the pane last read. A
-  refusal is looked into: the file holds ours (saved), nothing (deleted), the text expected (a real write error), or
+- **The file is the truth.** `writeTextFile(path, text, expected)` writes only over the text the pane last read, and
+  `remote.js`'s `write(path, machine, text, expected)` keeps the same promise on another machine, but for the instant
+  between its last checksum and its write. A refusal is looked into: the file holds ours (saved), nothing (deleted), the text expected (a real write error), or
   other text (their change: merged, or the banner). A look made while a write is out is made again once it answers.
   `readTextFile` answers `null` for a missing file.
 - **The merge is one range a side.** Each side's change runs from its first changed character to its last, so an
@@ -497,8 +505,8 @@ press on one goes no further, so the text under it keeps its selection.
   slices; 2,000 or 1,000 listed files; 30 recent files; 200 remembered views; 1,000 cells a grid; columns 64 to 360 px
   until dragged, never under 64; 25 MB and 50 megapixels a picture, 10 MB and 20 s a download; 4 pictures loading at
   once; 8 diagrams a batch, 25 s a run; frames zoom to 200 %.
-- **Not built:** syntax colours; editing a file on another machine, or its pictures but web ones; creating files on
-  another machine; selecting from the middle of one block to the middle of another (whole blocks only, else the
+- **Not built:** syntax colours; the pictures of a file on another machine but web ones, and adding pictures to one;
+  selecting from the middle of one block to the middle of another (whole blocks only, else the
   Markdown view); drag handles; jumping to `#anchor` links; footnotes (a reference stays text); drawing an HTML `<img>`
   or a reference-style image as a picture (an icon and its alt text); a `<span>`'s colour in blocks Herdr's markdown
   view draws; CriticMarkup suggestions (`{++ ++}`, `{-- --}`, `{~~ ~> ~~}`, shown as written); the picture dialog off

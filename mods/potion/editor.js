@@ -1,7 +1,7 @@
 // A Markdown pane: one file, shown as a page (Reading) or as its source (Markdown). The file on disk is the truth:
 // typing is saved a moment later, only over the text this pane last saw there, and a change on disk shows up here.
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Input, InputState, Textarea, TextareaState, TextView, Editor as CodeView, EditorState } from "gpui-base";
+import { v_flex, h_flex, Input, InputState, Textarea, TextareaState, TextView } from "gpui-base";
 import { theme, settings, home, appHome, window, focused, panes, layout, shared, setShared, exec, readTextFile, writeTextFile, watchFolder, nextCommand, notify } from "herdr";
 import { MODES, basename, dirname, docToSource, eolOf, fileKey, isPictureName, lineOf, lineStart, modeOf, pictureMarkdown, pictureName, pictureSource, pictureWithAddress, pictureWithAlt, picturesOf, resolveLink, sourceSplice, sourceToDoc, stats, tildePath, toSource, toggleMode, touches, trimMap, writtenAddress } from "./lib.js";
 import { applySplice, closeFence, diff, docToField, fenceGuard, field as fieldOf, fieldToDoc, indent, insertAfter, insertAt, insertBefore, insertLines, isCode, isText, lengthenFence, loneMarker, mergeIntoPrevious, mergeNext, move, nest, opensBlock, outdent, parse, parseInSteps, paste, pasteLines, picturesIn, remove, removePicture, removeRange, reparse, retype, sameDefs, separators, setLanguage, shortcut, split, toParagraph, toggleTask, type, unnest } from "./blocks.js";
@@ -13,6 +13,7 @@ import { createHistory, mergeChange } from "./history.js";
 import { GOTO, besideAt, openMarkdown, paneOf, registerPane, rememberRecent } from "./open.js";
 import { Diagrams } from "./diagrams.js";
 import { Images } from "./images.js";
+import { write as writeThere } from "./remote.js";
 import { DialogUnavailable, PictureDialog, altNames, imageStart, placePictures } from "./pick.js";
 import { ACTIONS, KEYS_SETTLE_MS, LANG, NOTE, SOURCE, claimRebind, installKeys } from "./keys.js";
 import { MENU_ROWS, infoWord, languageMatches, languageName, languageOf } from "./languages.js";
@@ -28,9 +29,10 @@ import { Block, CALIBRATED, Column, FRAMED, FRONT_BOX, BOX, INDENT, MARKER_W, PI
 import { parseInline, parsedInline, visibleMap } from "./inline.js";
 import { drawnOffset, extentOf, piecesOf, pressedAt, richOf, sameTokens, tokensFor } from "./tokens.js";
 
-const SAVE_MS = 700;
+const SAVE_MS = 700, REMOTE_SAVE_MS = 1000;
 const LOCAL_POLL = 4000, REMOTE_POLL = 5000;
 const windowHidden = () => window()?.visible === false;
+const ignoreRefusedWrite = () => {};
 const MODES_KEY = "potion.modes", MODES_MAX = 200;
 // Same names as in the my-pane header mod: mods can't import each other.
 const HEADS_KEY = "potion.heads", TOGGLE_KEY = "potion.toggle", HEADER_MOD = "my-pane";
@@ -380,6 +382,7 @@ const AT_END = { base: atEnd, steps: [] };
 const belowBlock = key => ({ base: afterKey(key, "paragraph"), steps: [] });
 const placeOf = pending => ({ base: pending.base, steps: pending.steps });
 const PICTURES_ONLY = "Only pictures can be dropped here (PNG, JPEG, GIF, WebP, BMP, SVG)";
+const NO_DROP_THERE = "Pictures can't be dropped on a note on another machine yet";
 const STEPS = { indent, outdent, paragraph: toParagraph, nest, unnest };
 const UNDOES = { indent: "outdent", outdent: "indent", nest: "unnest", unnest: "nest" };
 // Splice `s` of doc, then each step (a name in STEPS, or (doc, block, caret) -> splice) on the block at the caret the
@@ -497,7 +500,7 @@ export class Editor {
   init(props, cx) {
     this.file = typeof props?.file === "string" && props.file ? props.file : null;
     this.machine = props?.machine ?? null;
-    this.remote = Boolean(this.machine); // a file on another machine is read and followed, never written
+    this.remote = Boolean(this.machine);
     this.mode = "reading";
     // disk: the text the file had when we last looked (what a save must still find there); saving: the text being
     // written; conflict: what the file holds when it is not what we expected; relook: a look moved `disk` mid-write.
@@ -528,7 +531,6 @@ export class Editor {
     this.source.set_soft_wrap(true);
     this.source.on("change", (_e, cx) => this.sourceChanged(cx));
     this.src = toSource(""); this.srcFor = ""; this.srcSeen = "";
-    this.viewer = this.remote ? EditorState.new({ language: "markdown", readonly: true, line_numbers: false, folding: false, soft_wrap: true, font_family: monoFont(), font_size: 13.5 }) : null;
 
     // Reading: one Block entity per block of `doc` (and a pending one) inside the Column entity, scrolled by `offset`.
     // `sums` are the block tops from measured or estimated heights; `at` maps a key to its index in `blocks`; `win` is
@@ -778,14 +780,13 @@ export class Editor {
 
   openingMode() {
     const kept = modeOf(shared(MODES_KEY)?.[fileKey(this.machine, this.file)]);
-    return this.remote || this.locked ? "reading" : kept ?? "reading";
+    return this.locked ? "reading" : kept ?? "reading";
   }
 
   first(text, cx) {
     this.disk = this.text = this.settled = text;
     this.history.clear();
-    if (this.viewer) this.guard(() => this.viewer.set_value(text));
-    else this.fillSource();
+    this.fillSource();
     this.mode = this.openingMode();
     const at = this.lineWanted ? lineStart(text, this.lineWanted) : null;
     this.lineWanted = null;
@@ -813,9 +814,7 @@ export class Editor {
       this.syncWindow(cx);
     } else {
       this.syncSource(cx);
-      const at = lineStart(this.text, line);
-      if (this.viewer) this.viewer.set_selected_range({ start: at, end: at });
-      else this.placeSource(docToSource(this.src, at), cx);
+      this.placeSource(docToSource(this.src, lineStart(this.text, line)), cx);
     }
     cx.notify();
   }
@@ -828,7 +827,6 @@ export class Editor {
     else if (text !== this.text) this.history.rebase(spliceOf(diff(this.text, text)));
     this.text = this.settled = text;
     this.disk = disk;
-    if (this.viewer) this.guard(() => this.viewer.set_value(text));
     if (this.mode === "markdown") this.patchSource();
     else this.refresh(cx);
   }
@@ -866,7 +864,7 @@ export class Editor {
   }
 
   sourceChanged(cx) {
-    if (this.closed || !this.loaded || this.remote || this.locked) return;
+    if (this.closed || !this.loaded || this.locked) return;
     const value = this.source.value();
     if (value === this.srcSeen) return; // our own edits, set_value reporting itself
     const d = diff(this.srcSeen, value);
@@ -879,7 +877,7 @@ export class Editor {
 
   // A value that differs from what we last saw is typing whose change event has not arrived yet.
   syncSource(cx) {
-    if (this.mode === "markdown" && !this.remote && !this.locked && this.source.value() !== this.srcSeen) this.sourceChanged(cx);
+    if (this.mode === "markdown" && !this.locked && this.source.value() !== this.srcSeen) this.sourceChanged(cx);
   }
 
   // Text the field refuses (a lone surrogate makes set_value throw) leaves the file read-only.
@@ -905,7 +903,7 @@ export class Editor {
   // else follows its text. A pasted "\r\n" is two characters in the field but one "\n" in the incoming value, so the
   // caret is first moved onto the old text as the incoming value shows it.
   patchSource(caret = null) {
-    if (this.remote || this.locked || this.srcFor === this.text) return;
+    if (this.locked || this.srcFor === this.text) return;
     const old = caret === null ? caretOf(this.source) : null, was = toSource(this.srcFor), map = toSource(this.text), d = diff(was.value, map.value);
     const shift = x => (x <= d.at ? x : x >= d.at + d.removed ? x + d.inserted.length - d.removed : d.at + d.inserted.length);
     const move = f => shift(docToSource(was, sourceToDoc(this.src, f)));
@@ -942,7 +940,6 @@ export class Editor {
   }
 
   placeSource(f, cx) {
-    if (this.remote) return this.handle.focus();
     const go = () => {
       this.guard(() => this.showSource({ start: f, end: f }));
       this.source.focus();
@@ -956,12 +953,16 @@ export class Editor {
   }
 
   writable() {
-    return this.loaded && Boolean(this.file) && !this.error && !this.remote && !this.locked && this.conflict === null && !this.missing;
+    return this.loaded && Boolean(this.file) && !this.error && !this.locked && this.conflict === null && !this.missing;
+  }
+
+  writeFile(text, expected) {
+    return this.remote ? writeThere(this.file, this.machine, text, expected) : writeTextFile(this.file, text, expected);
   }
 
   scheduleSave(cx) {
     this.saveTask?.cancel();
-    this.saveTask = cx.timer.after(SAVE_MS, cx => {
+    this.saveTask = cx.timer.after(this.remote ? REMOTE_SAVE_MS : SAVE_MS, cx => {
       this.saveTask = null;
       this.settled = this.text;
       cx.notify();
@@ -981,7 +982,7 @@ export class Editor {
     cx.notify();
     let landed = false;
     try {
-      await writeTextFile(this.file, text, expected);
+      await this.writeFile(text, expected);
       landed = true;
     } catch (e) { await this.explain(e, text, expected, cx); }
     // A look moved `disk` while the write was out, so the file has held other text since: it is looked at again
@@ -1039,7 +1040,7 @@ export class Editor {
   }
 
   saveAgain(cx) {
-    if (!this.missing || this.remote || this.saving !== null || this.closed) return;
+    if (!this.missing || this.saving !== null || this.closed) return;
     cx.spawn(cx => this.recreate(this.text, cx));
   }
 
@@ -1047,7 +1048,7 @@ export class Editor {
     this.saving = text; this.saveError = null; this.stamp++;
     cx.notify();
     try {
-      await writeTextFile(this.file, text, null);
+      await this.writeFile(text, null);
       this.disk = text; this.missing = false;
     } catch (e) { await this.explain(e, text, null, cx); }
     this.saving = null; this.stamp++;
@@ -1103,7 +1104,7 @@ export class Editor {
   // reported yet is taken in and parsed first (a commit may still close a fence), so the buffer compared is the one
   // that is saved and the field is not rewritten from a buffer without it.
   merge(theirs, cx) {
-    if (this.closed || this.remote || this.locked || typeof theirs !== "string") return false;
+    if (this.closed || this.locked || typeof theirs !== "string") return false;
     this.syncSource(cx);
     this.commit(cx);
     const E = mergeChange(this.disk, this.text, theirs);
@@ -1185,7 +1186,6 @@ export class Editor {
     for (const key of [...this.cellFields.keys()]) this.releaseCells(key);
     at = at === null ? this.topBlock()?.start ?? 0 : Math.min(at, this.text.length);
     this.mode = "markdown";
-    if (this.remote) return this.handle.focus();
     this.fillSource();
     if (this.locked) { this.mode = "reading"; return; }
     this.placeSource(docToSource(this.src, at), cx);
@@ -1193,7 +1193,7 @@ export class Editor {
 
   toReading(cx) {
     let at = null;
-    if (!this.remote && !this.locked) {
+    if (!this.locked) {
       const caret = caretOf(this.source);
       if (caret) at = sourceToDoc(this.src, caret.start);
     }
@@ -1214,7 +1214,7 @@ export class Editor {
   }
 
   remember(mode) {
-    if (this.remote || !this.file) return;
+    if (!this.file) return;
     const key = fileKey(this.machine, this.file), modes = { ...shared(MODES_KEY) };
     if (modes[key] === mode) return;
     delete modes[key]; // the newest goes last, so trimMap keeps the ones used most recently
@@ -1300,7 +1300,7 @@ export class Editor {
   }
 
   watchKeys(cx) {
-    if (!this.keysBound || this.remote) return;
+    if (!this.keysBound) return;
     const dir = appHome().replace(/\/+$/, "");
     cx.spawn(async cx => {
       for (;;) {
@@ -1324,7 +1324,7 @@ export class Editor {
         else if (name === "toggle") this.toggle(cx);
         else if (modeOf(name)) this.setMode(modeOf(name), cx);
         else if (name === "focus") {
-          if (this.mode === "markdown" && !this.remote && !this.readWhenParsed) this.source.focus();
+          if (this.mode === "markdown" && !this.readWhenParsed) this.source.focus();
           else if (this.noteOpen() || this.blockNoteEditing() || this.blockAddOpen()) this.noteField.focus();
           else if (this.linkBoxOpen()) this.linkField.focus();
           else if (this.pictureBoxOpen()) this.pictureField().focus();
@@ -1383,10 +1383,10 @@ export class Editor {
     this.woken?.();
     if (!this.writable() || this.text === this.disk) return;
     const { text, disk } = this, first = this.saving ?? disk;
-    try { await writeTextFile(this.file, text, first); }
+    try { await this.writeFile(text, first); }
     catch {
       if (first === disk) return; // already tried over `disk`
-      try { await writeTextFile(this.file, text, disk); } catch { /* both writes refused: nothing more to try */ }
+      await this.writeFile(text, disk).catch(ignoreRefusedWrite);
     }
   }
 
@@ -1708,7 +1708,7 @@ export class Editor {
   }
 
   ownsField(b) {
-    return Boolean(b) && isText(b) && !b.image && !this.remote && !this.locked;
+    return Boolean(b) && isText(b) && !b.image && !this.locked;
   }
 
   blockField(key) {
@@ -1918,7 +1918,7 @@ export class Editor {
   }
 
   ownsCells(b) {
-    return Boolean(b) && b.kind === "table" && !this.remote && !this.locked;
+    return Boolean(b) && b.kind === "table" && !this.locked;
   }
 
   // Fields for the cells of grid table b's rows near the page that have none, `budget` at most. -> what is left of it.
@@ -3155,7 +3155,7 @@ export class Editor {
   }
 
   tick(b, cx) {
-    if (this.remote || this.locked || !this.file) return;
+    if (this.locked || !this.file) return;
     const key = b.key;
     this.commit(cx);
     const now = this.blockByKey(key), s = now && toggleTask(this.doc, now);
@@ -3165,7 +3165,7 @@ export class Editor {
   }
 
   editable() {
-    return Boolean(this.file) && this.loaded && !this.error && !this.remote && !this.locked && !this.closed && this.mode === "reading";
+    return Boolean(this.file) && this.loaded && !this.error && !this.locked && !this.closed && this.mode === "reading";
   }
 
   // `caret`: a field offset or range. `reveal` keeps the caret row in view, which a press does not want: the page does
@@ -4972,7 +4972,7 @@ export class Editor {
   // by going back to where the key was pressed. An entry that opens nothing (a block's comment written) leaves the page
   // the keyboard.
   undo(dir, cx) {
-    if (!this.file || !this.loaded || this.error || this.remote || this.locked) return;
+    if (!this.file || !this.loaded || this.error || this.locked) return;
     this.syncSource(cx);
     this.syncField(cx);
     this.typingStyle = null;
@@ -5170,17 +5170,18 @@ export class Editor {
     this.askForPictures(belowBlock(b.key), c, cx);
   }
 
+  askForPictures(target, c, cx) {
+    return this.remote ? this.pictureByAddress(target, c, cx) : this.askForLocalPictures(target, c, cx);
+  }
+
   // Without osascript the command's own lines are written, as for any command with lines: an empty picture, picked
   // with the address box open.
-  askForPictures(target, c, cx) {
+  askForLocalPictures(target, c, cx) {
     this.picking = true;
     cx.spawn(async cx => {
       const { paths, problem } = await this.dialogAnswer(imageStart(), {}, cx);
       if (this.closed) return;
-      if (problem instanceof DialogUnavailable) {
-        if (this.writePictures(target, c.lines, cx, { caret: c.caret })) this.showPictureBox("address", cx);
-        return;
-      }
+      if (problem instanceof DialogUnavailable) return this.pictureByAddress(target, c, cx);
       if (problem) {
         notify({ title: "Can't choose pictures", body: why(problem), level: "error" });
         return;
@@ -5189,6 +5190,10 @@ export class Editor {
       const items = await placePictures(paths, this.file);
       if (items.length) this.writePictures(target, pictureMarkdown(items).split("\n"), cx);
     });
+  }
+
+  pictureByAddress(target, c, cx) {
+    if (this.writePictures(target, c.lines, cx, { caret: c.caret })) this.showPictureBox("address", cx);
   }
 
   // One dialog at a time (`picking`, set before the task that waits here starts), kept open as long as the person
@@ -5225,6 +5230,7 @@ export class Editor {
   // at the end; any other file is ignored.
   dropped(e, cx) {
     if (!this.editable()) return;
+    if (this.remote) return notify({ title: NO_DROP_THERE, level: "info" });
     const paths = (e?.paths ?? []).filter(isPictureName);
     if (!paths.length) {
       notify({ title: PICTURES_ONLY, level: "info" });
@@ -5951,6 +5957,7 @@ export class Editor {
   // placed as Image places it, goes to `chosen(placed, cx)`; without osascript `noDialog(cx)` runs instead.
   choosePicture(src, { chosen, noDialog }, cx) {
     if (this.picking) return;
+    if (this.remote) return noDialog(cx);
     const source = pictureSource(src, this.file);
     this.picking = true;
     cx.spawn(async cx => {
@@ -7148,8 +7155,7 @@ export class Editor {
     const dirty = this.text !== this.disk;
     if (this.conflict !== null) return { text: "Conflict", color: t.blocked };
     if (this.missing) return { text: "Deleted", color: t.blocked };
-    if (this.saveError) return { text: "Not saved", color: t.blocked, tip: this.saveError };
-    if (this.remote) return { text: `Read-only · ${this.machine}`, color: t.muted };
+    if (this.saveError) return { text: this.remote ? `Not saved on ${this.machine}` : "Not saved", color: t.blocked, tip: this.saveError };
     if (this.locked) return { text: this.locked, color: t.muted };
     if (this.saving !== null) return { text: "Saving…", color: t.muted };
     if (dirty) return { text: "Unsaved", color: t.muted, dot: t.accent };
@@ -7192,10 +7198,10 @@ export class Editor {
       buttons = [act("md-keep-mine", "Keep mine", true, cx => this.keepMine(cx)), act("md-load-theirs", "Load theirs", false, cx => this.loadTheirs(cx))];
     } else if (this.missing) {
       title = "This file was deleted or moved";
-      detail = this.saveError ? `Couldn't save it again: ${this.saveError}` : this.remote ? "" : "What is here is not saved anywhere else.";
-      if (!this.remote) buttons = [act("md-save-again", "Save again", true, cx => this.saveAgain(cx))];
+      detail = this.saveError ? `Couldn't save it again: ${this.saveError}` : "What is here is not saved anywhere else.";
+      buttons = [act("md-save-again", "Save again", true, cx => this.saveAgain(cx))];
     } else if (this.saveError) {
-      title = "Couldn't save";
+      title = this.remote ? `Couldn't save on ${this.machine}` : "Couldn't save";
       detail = this.saveError;
     } else return null;
     return h_flex().id("md-banner").flex_none().px(14).py(10).gap(12).items_center().bg(t.raised).border_b(1).border_color(t.border).text_size(12.5)
@@ -7265,9 +7271,7 @@ export class Editor {
   }
 
   sourceBox(mono) {
-    const inner = this.viewer
-      ? CodeView.new(this.viewer).size_full()
-      : Textarea.new(this.source).size_full().font_family(mono).text_size(13.5);
+    const inner = Textarea.new(this.source).size_full().font_family(mono).text_size(13.5);
     return div().id("md-source").flex_1().min_h(0).flex()
       .child(v_flex().id("md-source-column").w_full().max_w(860).h_full().mx_auto().px(24).py(16).key_context(SOURCE)
         .child(inner));

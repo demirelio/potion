@@ -4,6 +4,7 @@ import { exec, home, props, shared, setShared, settings, theme, readTextFile, wr
 import { EXISTING_SCRIPT, FIND_SCRIPT, basename, dirname, existingFrom, fileKey, filterFiles, joinPath, markdownPathsFromFind, markdownPathsFromGit, newFileName, normalizePath, tildePath, uniqueName } from "./lib.js";
 import { MOD, PANES, RECENT, besideAt, openMarkdown } from "./open.js";
 import { withAlpha } from "./colors.js";
+import { create } from "./remote.js";
 
 // A picker that opens closes the one named here, so one is open at a time; the cmd-shift-m mod reads it to close the
 // picker it opened itself. Shared state is persisted, so a name left by a quit is of an overlay Herdr no longer has.
@@ -207,12 +208,8 @@ export class Picker {
     return Math.max(1, Math.floor((this.listHeight ?? ROW_H * ROWS_BEFORE_MEASURED) / ROW_H) - (this.status() ? 1 : 0));
   }
 
-  disabled(row) {
-    return Boolean(this.machine) && row.kind !== "file";
-  }
-
   choose(row, cx) {
-    if (!row || this.disabled(row) || this.busy) return;
+    if (!row || this.busy) return;
     if (row.kind === "file") this.open(row.entry.file);
     else this.make(row.kind === "create" ? row.name : null, cx);
   }
@@ -229,15 +226,16 @@ export class Picker {
     cx.spawn(async cx => {
       try {
         await this.ready;
+        if (!this.folder) throw new Error(this.failure);
         const file = joinPath(this.folder, name ?? uniqueName(this.entries().taken));
-        if (dirname(file) !== this.folder) {
+        if (!this.machine && dirname(file) !== this.folder) {
           const r = await exec("mkdir", ["-p", dirname(file)]);
           if (r.code !== 0) throw new Error(r.stderr.trim() || "Can't make the folder");
         }
-        try { await writeTextFile(file, "", null); }
+        try { await (this.machine ? create(file, this.machine) : writeTextFile(file, "", null)); }
         catch (e) {
           // Whatever the host says, a file that reads back is there already; anything else is for the person to see.
-          const there = await readTextFile(file).catch(() => null);
+          const there = await readTextFile(file, { on: this.machine }).catch(() => null);
           if (typeof there !== "string") throw e;
         }
         this.open(file);
@@ -263,9 +261,7 @@ export class Picker {
   }
 
   pressable(el, row) {
-    const off = this.disabled(row);
-    return el.when(!off, el => el.cursor_pointer().on_click((_e, cx) => this.choose(row, cx)))
-      .when(off, el => el.cursor_default())
+    return el.cursor_pointer().on_click((_e, cx) => this.choose(row, cx))
       // Hover only counts when the mouse moves: a list that scrolls under a still mouse must not take the highlight.
       .on_mouse_move((_e, cx) => {
         const rows = this.rows(), i = rows.indexOf(row);
@@ -277,15 +273,15 @@ export class Picker {
 
   // New note, with the name it will get, or Create with the name typed.
   maker(t, row, on) {
-    const off = this.disabled(row), create = row.kind === "create";
+    const create = row.kind === "create";
     return this.pressable(h_flex().id(row.id).h(MAKER_H).flex_none().mx(8).px(8).gap(10).items_center().rounded(8).text_size(12.8)
-      .text_color(off ? t.dim : t.foreground).when(on, el => el.bg(t.selected)), row)
-      .child(div().size(24).flex_none().flex().items_center().justify_center().rounded(6).bg(off ? t.raised : withAlpha(t.accent, 0.16))
-        .child(svg(ICON("file-plus")).size(14).flex_none().text_color(off ? t.dim : t.accent)))
+      .text_color(t.foreground).when(on, el => el.bg(t.selected)), row)
+      .child(div().size(24).flex_none().flex().items_center().justify_center().rounded(6).bg(withAlpha(t.accent, 0.16))
+        .child(svg(ICON("file-plus")).size(14).flex_none().text_color(t.accent)))
       .child(div().flex_none().font_medium().child(create ? "Create" : "New note"))
-      .when(create, el => el.child(div().flex_none().max_w(280).truncate().font_semibold().text_color(off ? t.dim : t.accent).child(row.name)))
+      .when(create, el => el.child(div().flex_none().max_w(280).truncate().font_semibold().text_color(t.accent).child(row.name)))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim)
-        .child(off ? `Creating files on ${this.machine} isn't supported yet` : create ? "" : uniqueName(this.entries().taken)));
+        .child(create ? "" : uniqueName(this.entries().taken)));
   }
 
   row(t, row, on) {
