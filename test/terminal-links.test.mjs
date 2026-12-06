@@ -98,6 +98,28 @@ test("an editor's file URI becomes its path the same way, whichever editor it na
   assert.deepEqual(linkedFile("vscode://settings/x.md"), { path: "vscode://settings/x.md" }, "only file URIs");
 });
 
+test("a period ending the sentence comes off a path before its line suffix is read", () => {
+  assert.deepEqual(linkedFile("scripts/check.sh."), { path: "scripts/check.sh" });
+  assert.deepEqual(linkedFile("src/app.ts:12."), { path: "src/app.ts", line: 12 });
+  assert.deepEqual(linkedFile("src/app.ts:7:3."), { path: "src/app.ts", line: 7, column: 3 });
+  assert.deepEqual(linkedFile("src/app.ts:5-12."), { path: "src/app.ts", line: 5 });
+  assert.deepEqual(linkedFile("notes.md#L5."), { path: "notes.md", line: 5 });
+  assert.deepEqual(linkedFile("scripts/check.sh.."), { path: "scripts/check.sh." }, "only one period, as Herdr takes off");
+});
+
+test("a . or .. folder at the end of a path keeps its period", () => {
+  assert.deepEqual(linkedFile("."), { path: "." });
+  assert.deepEqual(linkedFile(".."), { path: ".." });
+  assert.deepEqual(linkedFile("src/."), { path: "src/." });
+  assert.deepEqual(linkedFile("../.."), { path: "../.." });
+  assert.deepEqual(linkedFile("src/..."), { path: "src/.." }, "the period after a .. folder ends the sentence");
+});
+
+test("a file URI keeps a period at its end: Herdr never ends a URI it finds in the text with one", () => {
+  assert.deepEqual(linkedFile("file:///srv/app/notes.md."), { path: "/srv/app/notes.md." });
+  assert.deepEqual(linkedFile("vscode://file/srv/app/x.md."), { path: "/srv/app/x.md." });
+});
+
 test("with no pane to open beside, the file opens in a tab of its own in the clicked terminal's space", async () => {
   state.panes = [];
   await handleLink({ link: fileLink("a.md", "/home/user/app/a.md"), source: from(null, { space: "s9" }) });

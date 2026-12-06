@@ -8,6 +8,7 @@ const EDITOR_FILE_URI = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf):\/
 const COLON_LINE_COLUMN_OR_RANGE = String.raw`:(\d+)(?::(\d+)|-\d+)?`;
 const LINE_ANCHOR_OR_RANGE = String.raw`#L(\d+)(?:-L?\d+)?`;
 const LINE_SUFFIX = new RegExp(`(?:${COLON_LINE_COLUMN_OR_RANGE}|${LINE_ANCHOR_OR_RANGE})$`);
+const DOT_FOLDER_AT_END = /(?:^|\/)\.\.?$/;
 const FROM_HOME = /^~(?=\/|$)/;
 const HOME_SCRIPT = 'printf "%s" "$HOME"';
 const HOME_TIMEOUT = 10000;
@@ -24,7 +25,11 @@ function writtenFile({ link, source }) {
 
 export function linkedFile(raw) {
   const uri = FILE_URI.exec(raw) ?? EDITOR_FILE_URI.exec(raw);
-  return splitLineSuffix(uri ? decoded(uri[1]) : raw);
+  return splitLineSuffix(uri ? decoded(uri[1]) : withoutSentencePeriod(raw));
+}
+
+function withoutSentencePeriod(path) {
+  return path.endsWith(".") && !DOT_FOLDER_AT_END.test(path) ? path.slice(0, -1) : path;
 }
 
 function splitLineSuffix(text) {
