@@ -1,6 +1,9 @@
-import test, { beforeEach } from "node:test";
+import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { state, calls, reset, theme } from "./mocks/herdr.mjs";
 import { find, all, ids, textOf, fire } from "./mocks/element.mjs";
@@ -44,6 +47,23 @@ function fakeExec({ git = [], find: found = [], home = "/home/dev", mkdir = 0, g
 
 // The check of which recent files still exist answers at once that all do; every other call goes to `exec`.
 const recentAlive = exec => (command, args, options) => (command === "sh" && args[1] === EXISTING_SCRIPT ? fakeExec()(command, args, options) : exec(command, args, options));
+
+const MACHINES = mkdtempSync(join(tmpdir(), "picker-devbox-"));
+after(() => rmSync(MACHINES, { recursive: true, force: true }));
+const SCRIPT_STEPS = new Set(["look", "part", "done", "once", "drop"]);
+const runHere = (command, args) => new Promise((done, fail) => execFile(command, args, { encoding: "utf8" }, (error, stdout, stderr) => {
+  if (error && typeof error.code !== "number") fail(error);
+  else done({ code: error ? error.code : 0, stdout, stderr });
+}));
+const writesThere = exec => (command, args, options) => {
+  const write = options?.on && (command === "mkdir" || (command === "sh" && SCRIPT_STEPS.has(args[3])));
+  return write ? runHere(command, args) : exec(command, args, options);
+};
+function devboxFolder() {
+  const here = state.readTextFile;
+  state.readTextFile = async (path, options) => (options?.on ? (existsSync(path) ? readFileSync(path, "utf8") : null) : here(path, options));
+  return mkdtempSync(join(MACHINES, "work-"));
+}
 
 beforeEach(() => reset({ spaces: [space("s1", "herdr", { folder: FOLDER, active: true })], exec: fakeExec({ git: FILES }) }));
 
@@ -824,26 +844,76 @@ test("New note pressed while still listing waits for the listing, so the name is
   assert.deepEqual(calls.writeTextFile.map(c => c.path), [`${FOLDER}/untitled-2.md`]);
 });
 
-test("a folder on another machine: asked there, files open with the machine, creating is off with a reason", async () => {
+test("a folder on another machine: asked there, and files open with the machine", async () => {
   state.exec = fakeExec({ git: ["notes/plan.md", "README.md"], home: "/home/dev" });
   const { view, cx, tree } = await mount({ folder: "/home/dev/Work", machine: "devbox" });
   assert.deepEqual(calls.exec.map(c => [c.command, c.options.on]), [["sh", "devbox"], ["git", "devbox"]]);
   assert.equal(calls.exec[1].options.cwd, "/home/dev/Work");
   assert.ok(textOf(must(tree(), "mdp-folder")).endsWith("devbox: ~/Work"));
-  assert.equal(row(tree(), "mdp-new"), "New note Creating files on devbox isn't supported yet");
-  assert.equal(must(tree(), "mdp-new").handlers.on_click, undefined);
-  type(view, "fresh");
-  assert.equal(row(tree(), "mdp-create"), "Create fresh.md Creating files on devbox isn't supported yet");
-  assert.equal(must(tree(), "mdp-create").handlers.on_click, undefined);
-
-  view.input.submit(cx);
-  await cx.settle();
-  assert.deepEqual([calls.writeTextFile, calls.run, calls.closeOverlay, calls.exec.filter(c => c.command === "mkdir")], [[], [], [], []]);
-
   type(view, "readme");
   view.input.submit(cx);
   assert.deepEqual(calls.run, [["tab.new", { name: "README.md", space: "s1", mod: "potion", props: { file: "/home/dev/Work/README.md", machine: "devbox" } }]]);
   assert.deepEqual(calls.setShared.at(-1), ["potion.recent", [{ machine: "devbox", path: "/home/dev/Work/README.md" }]]);
+});
+
+test("New note on another machine makes the note there, closes, then opens it with the machine", async () => {
+  const folder = devboxFolder();
+  state.exec = writesThere(fakeExec({ git: ["untitled.md", "README.md"] }));
+  const { cx, tree } = await mount({ folder, machine: "devbox" });
+  assert.equal(row(tree(), "mdp-new"), "New note untitled-2.md");
+  fire(must(tree(), "mdp-new"), "on_click", {}, cx);
+  await cx.settle();
+  assert.equal(readFileSync(join(folder, "untitled-2.md"), "utf8"), "");
+  assert.deepEqual(calls.exec.slice(2).map(c => [c.command === "sh" ? c.args[3] : c.command, c.options.on]), [["mkdir", "devbox"], ["once", "devbox"]]);
+  assert.equal(calls.writeTextFile.length, 0, "nothing is written on this computer");
+  assert.deepEqual(calls.closeOverlay, ["ov-1"]);
+  assert.deepEqual(calls.run, [["tab.new", { name: "untitled-2.md", space: "s1", mod: "potion", props: { file: join(folder, "untitled-2.md"), machine: "devbox" } }]]);
+});
+
+test("Create <name> with folders on another machine makes them there too", async () => {
+  const folder = devboxFolder();
+  state.exec = writesThere(fakeExec({ git: [] }));
+  const { view, cx, tree } = await mount({ folder, machine: "devbox" });
+  type(view, "ideas/2026/plan");
+  fire(must(tree(), "mdp-create"), "on_click", {}, cx);
+  await cx.settle();
+  assert.equal(readFileSync(join(folder, "ideas", "2026", "plan.md"), "utf8"), "");
+  assert.deepEqual(calls.exec.filter(c => c.command === "mkdir").map(c => c.options?.on), ["devbox"], "made there, not here");
+  assert.equal(calls.run[0][1].props.file, join(folder, "ideas", "2026", "plan.md"));
+});
+
+test("creating a note on another machine whose name is there by then opens that file and writes nothing over it", async () => {
+  const folder = devboxFolder();
+  writeFileSync(join(folder, "hidden.md"), "# keep me");
+  state.exec = writesThere(fakeExec({ git: [] }));
+  const { view, cx, tree } = await mount({ folder, machine: "devbox" });
+  type(view, "hidden");
+  fire(must(tree(), "mdp-create"), "on_click", {}, cx);
+  await cx.settle();
+  assert.equal(readFileSync(join(folder, "hidden.md"), "utf8"), "# keep me");
+  assert.deepEqual(calls.run[0][1].props, { file: join(folder, "hidden.md"), machine: "devbox" });
+  assert.equal(find(tree(), "mdp-note"), null);
+});
+
+test("a note that can't be made on another machine is shown under the input, and the dialog stays", async () => {
+  const folder = devboxFolder();
+  writeFileSync(join(folder, "plain"), "a file, not a folder");
+  state.exec = writesThere(fakeExec({ git: [] }));
+  const { view, cx, tree } = await mount({ folder, machine: "devbox" });
+  type(view, "plain/a");
+  fire(must(tree(), "mdp-create"), "on_click", {}, cx);
+  await cx.settle();
+  assert.match(textOf(must(tree(), "mdp-note")).trim(), /^Can't create plain\/a\.md: mkdir: /);
+  assert.deepEqual([calls.closeOverlay, calls.run], [[], []]);
+});
+
+test("New note on a machine that can't be reached, with no folder to go by, says so and writes nothing", async () => {
+  state.exec = writesThere(fakeExec({ home: null }));
+  const { cx, tree } = await mount({ folder: null, machine: "devbox" });
+  fire(must(tree(), "mdp-new"), "on_click", {}, cx);
+  await cx.settle();
+  assert.equal(textOf(must(tree(), "mdp-note")).trim(), "Can't create the note: Can't reach devbox");
+  assert.deepEqual(calls.exec.map(c => c.command), ["sh"], "only the question for its home");
 });
 
 test("another machine with no folder given: its home is the folder, and recent files there come first", async () => {

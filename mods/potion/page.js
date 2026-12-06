@@ -312,8 +312,7 @@ function marker(owner, d, t) {
     const tick = div().id(`md-task-${d.key}`).size(16).rounded(4).flex().items_center().justify_center().border(1.5)
       .when(!d.checked, el => el.border_color(t.input))
       .when(d.checked, el => el.bg(t.accent).border_color(t.accent).child(svg(CHECK).size(12).text_color(t.accent_foreground)))
-      .when(owner.remote, el => el.cursor_default())
-      .when(!owner.remote, el => el.cursor_pointer());
+      .cursor_pointer();
     return box.justify_center().child(tick);
   }
   const dot = d.marker === "square" ? div().size(5).bg(t.foreground)

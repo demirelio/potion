@@ -130,8 +130,9 @@ Coming from the bindings of an earlier version (`cmd-m` and `cmd-shift-m` sent t
 - **The file picker** lists the markdown files of the folder of the focused pane (from a Markdown pane, its file's
   folder), else of the space's. Type to filter, Up and Down to move, Enter to open; recent files come first.
   **New note** makes `untitled.md` (`untitled-2.md` when taken). A name no file has offers **Create <name>** (`.md` is
-  added when the name has no markdown extension, and folders in the name are made). A new file opens with an empty
-  line to type in.
+  added when the name has no markdown extension, and folders in the name are made). On another machine the note is
+  made there. A name that a file has by the time it is written (one git ignores, say) opens that file instead. A new
+  file opens with an empty line to type in.
 
 ### Reading and Markdown views
 
@@ -153,30 +154,49 @@ gives way to the pane's header, which shows the same file name and toggle.
 - **Saving:** 700 ms after you stop typing, on a tick, on a switch between Reading and Markdown, on `cmd-s` and when
   its pane or tab closes. The footer says Saving…, Unsaved or Saved. Every write names the text it last read, so a
   file that changed on disk is never overwritten silently.
+- **Files on another machine** are edited as files on this computer are, and saved there. Herdr writes files on this
+  computer only, so a save there is a small `sh` script run on that machine through Herdr, with the text as its
+  arguments: nothing is installed there. It waits for a second without typing (each save is a round trip to that
+  machine), one save runs at a time, and what you type during one is saved once after it, with the newest text. A
+  note of up to 30,000 characters, saved over a text of up to 30,000, is one round trip: the machine compares the
+  checksum (`cksum`) of the text the page last read with the file's, and writes only when they match. A longer one
+  first reads the file's checksum and text and goes on only when the text is still what the page last read; then
+  the text goes in pieces of 30,000 characters, one round trip each, since one argument holds about 128 KB on Linux,
+  and with the last piece the checksum is checked again. The text is written into the file (`cat >`), not moved over
+  it, so the file keeps its mode, its owner and its links. Nothing holds the file between that last check and the
+  write: a change landing in that instant is lost, where a save on this computer has no such instant. A save cut off
+  (the machine went away, or the pane closed between two pieces) can leave a hidden `.<name>.herdr-<random>` file
+  beside the note there; nothing clears it. Closing the pane starts the last save at once. Herdr gives a closing pane
+  250 ms, and a call already sent there finishes, so a note of up to 30,000 characters is saved on close; a longer
+  one may not be, nor one closed while a save of it is out and has not landed (two round trips one after the other).
 - **When the file changes under you:** with nothing unsaved, the view updates, so an agent writing a plan renders as
-  it goes (the folder is watched; if it can't be, the file is checked every 4 s). While Herdr's window is hidden
-  the file is not read; it is looked at once when the window shows again. With unsaved edits, a change
-  elsewhere in the file is merged into yours and saved; only when it touches the lines you changed does a banner say
-  "Changed on disk" and offer **Keep mine** or **Load theirs**. If the file is deleted or moved, the banner says so
-  and **Save again** writes the buffer back.
+  it goes (the folder is watched; if it can't be, the file is checked every 4 s, and a file on another machine every
+  5 s). While Herdr's window is hidden the file is not read; it is looked at once when the window shows again. With
+  unsaved edits, a change elsewhere in the file is merged into yours and saved; only when it touches the lines you
+  changed does a banner say "Changed on disk" and offer **Keep mine** or **Load theirs**. A save the other machine
+  refuses because the file changed there asks the same. If the file is deleted or moved, the banner says so and
+  **Save again** writes the buffer back, there too.
 - **Footer:** save state, words and lines, the number of [comments](#comments), the diagram status, and the path with
-  `~` for the home folder.
+  `~` for the home folder, or as `machine:path` for a file on another machine. A save that fails says Not saved
+  (Not saved on `machine`), with the reason in its tooltip and in a banner; the text stays in the page, unsaved,
+  until a later save works.
 - **Limits:** a file over 1 MiB (Herdr's `readTextFile` limit) or an unreadable one shows a message instead of its
   text; one over 200 KiB says Loading… for a moment while its page is made. A file holding a character the text field
-  cannot hold (a lone UTF-16 surrogate) opens read-only. A file on another machine is read-only for now: it reloads by
-  checking every 5 s, a click never edits, and Markdown shows its source read-only.
+  cannot hold (a lone UTF-16 surrogate) opens read-only, on any machine. A machine without `sh` (Windows) can't be
+  saved to: the save fails as any other.
 - **What it runs:** `git ls-files` in the folder to list markdown files (tracked and untracked, not ignored; at most
   2,000), or outside a repository `find` up to 5 folders deep without `node_modules`, `.git`, hidden folders,
   `Library` and `.cache` (at most 1,000), on the machine of the space. Creating a file runs `mkdir -p` for the folders
-  in its name. `curl` downloads the https pictures a file names, and once each time Herdr starts `find` deletes the
+  in its name (on another machine, for its folder always). On another machine a save runs `sh` with a script that
+  uses only `cksum`, `cat`, `printf`, `rm` and the shell's own tests: nothing is installed there. `curl` downloads the https pictures a file names, and once each time Herdr starts `find` deletes the
   files of the picture cache older than 45 days. `sh` starts `osascript` in the background to show the file dialog for
   pictures (macOS), because Herdr stops a command after 30 s and a dialog can stay open longer; the mod waits for it
   by checking, every 0.3 s, for the files `osascript` writes into the picture cache folder (`pick-*`, deleted once
   read), looks with `kill -0` every 2 s that it is still running, and ends it with `kill` when its pane closes.
   `mkdir -p` and `cp` put a picture from outside the note's folder into `images/` beside it, and Open picture runs
-  `open` (macOS) or `xdg-open` with a picture's file. Files are written only on
-  this computer: the one you edit, a new note, the diagram and picture caches (the dialog's answer too), and the
-  pictures copied beside a note. Herdr's own folder (`~/.config/herdr-app`) is watched for changes to `keys.json`:
+  `open` (macOS) or `xdg-open` with a picture's file. Files are written on the machine of the note (the one you
+  edit, a new note, the hidden file of a save cut off there) and on this computer (the diagram and picture caches,
+  the dialog's answer too, and the pictures copied beside a note on this computer). Herdr's own folder (`~/.config/herdr-app`) is watched for changes to `keys.json`:
   Herdr drops the keys a mod bound each time it reads that file again, so the editor binds its keys again half a
   second after each change.
 
@@ -596,7 +616,9 @@ too (see **Pictures in text** below).
   opens in the folder the last picture came from, else on the Desktop, where macOS saves screenshots (your home
   folder when there is no Desktop). Image files dragged from Finder onto the page are added the same way, below the
   block the pointer was last over, else below the block you are editing, else at the end; any other file is ignored,
-  and a drop with no picture says so.
+  and a drop with no picture says so. In a note on another machine a picture can't be copied there yet: Image writes
+  an empty picture with its address box open, Change picture opens that box, and a drop says it can't be dropped
+  there.
   A picture already in the note's folder or below it is linked where it is, as `a.png` or `img/a.png`. Any other is
   copied into an `images/` folder beside the note, made when needed, and linked as `images/<name>`. The copy's name is
   the original's with each run of whitespace turned into `-` (macOS puts a narrow no-break space in screenshot names);
@@ -634,7 +656,8 @@ too (see **Pictures in text** below).
     both, writing nothing.
   - **Copy address:** a file's full path, so it pastes into Finder or a terminal; any other address as written. The
     button shows a check until the menu closes.
-  - **Open picture:** the file in your default app, a web picture in the browser; a `data:` picture has no file to open.
+  - **Open picture:** the file in your default app, a web picture in the browser; a `data:` picture has no file to open,
+    and a file on another machine can't be opened here.
   - **Open link**, on a linked picture: follows its link.
   - **Delete picture:** removes the picture (a linked one with its link, a commented one with its comment), its whole
     line when it stood alone on one, and the paragraph when it was the only one. The picture before it is picked, else
@@ -659,7 +682,7 @@ too (see **Pictures in text** below).
   reference-style picture is copied inline). Each change is one Cmd+Z, which selects the picture again.
 - **Linked pictures:** a click picks one like any other picture; Cmd+click opens its link, also in a file you can't
   edit.
-- **Files you can't edit** (on another machine, read-only): a click picks a picture, and its menu has Copy address,
+- **Files you can't edit** (read-only): a click picks a picture, and its menu has Copy address,
   Open picture and Open link only.
 - **Updates:** when the folder watcher reports a picture's file, the page reads it again and swaps the new picture in
   when it is loaded, so a picture an agent writes after the markdown appears without reopening. Where the folder
@@ -674,7 +697,8 @@ too (see **Pictures in text** below).
 ### Shared state
 
 Besides the file itself, the mod keeps in Herdr's shared state which pane shows which file, the 30 most recent files,
-each file's last state (Reading or Markdown) and the folder the last picture came from.
+each file's last state (Reading or Markdown, under its machine and path, so a file on another machine has its own)
+and the folder the last picture came from.
 
 Another mod that opens a Markdown file at a line hands a new pane `{ file, machine, line }` as its props (`line` is
 1-based and left out when there is none). A pane that already shows the file has no props to take, so the opener focuses
