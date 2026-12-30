@@ -2881,17 +2881,17 @@ test("pictures: a missing picture shows its error box, and the picture appears o
   assert.equal(imageOf(m.tree(), picsOf(m)).path, cached(SHOT));
 });
 
-test("pictures: on a file of another machine local pictures show the error box and nothing is read, while https pictures load", async () => {
-  files.set("/home/dev/a.png", SHOT);
+test("pictures: a file of another machine shows the pictures beside it there, and its https pictures", async () => {
   const web = png(80, 20);
   serveDownloads(web);
-  const doc = "# Title\n\n![x](a.png)\n\n[![w](https://e.com/w.png)](https://e.com/page)\n\nBye\n";
-  const m = await mount({ file: "/home/dev/n.md", machine: "devbox", disk: doc });
+  const box = devbox("# Title\n\n![x](a.png)\n\n[![w](https://e.com/w.png)](https://e.com/page)\n\nBye\n");
+  writeFileSync(join(box.dir, "a.png"), SHOT);
+  const m = await onDevbox(box);
   viewportOf(m, 900, 600);
-  await flush();
-  assert.equal(textOf(must(m.tree(), picsOf(m))).trim(), "x: Pictures on another machine aren't shown yet");
+  await box.settle();
+  assert.equal(imageOf(m.tree(), picsOf(m)).path, cached(SHOT));
   assert.equal(imageOf(m.tree(), picsOf(m, 2)).path, cached(web));
-  assert.deepEqual(log.readFile.filter(path => !path.endsWith(".part")), [], "no picture file was read");
+  assert.deepEqual(log.readFile.filter(path => !path.endsWith(".part")), [], "no picture file of this computer was read");
   const sizes = {};
   m.view.blocks.forEach((b, i) => { const d = m.view.data.get(b.key); sizes[i] = d.look === "picture" ? d.space + d.pictureH : 30; });
   await heights(m, sizes);
@@ -6897,7 +6897,7 @@ test("Change picture on a note on another machine opens the address box, not the
   await clickAt(m, onPicture(m));
   pictureButton(m, "change");
   await flush();
-  assert.deepEqual(calls.exec.filter(c => c.command === "sh"), []);
+  assert.deepEqual(calls.exec.filter(c => c.command === "sh" && !c.options?.on), []);
   assert.ok(find(m.tree(), "md-picture-box"));
   assert.deepEqual([m.view.addressField.value(), m.view.addressField.focused], ["a.png", true]);
 });

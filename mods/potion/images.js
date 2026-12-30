@@ -9,6 +9,7 @@ import { Buffer } from "buffer";
 import { createHash } from "crypto";
 import { hash, pictureName, pictureSource, touches } from "./lib.js";
 import { sniffImage } from "./imagesize.js";
+import { TooBig, readBytes } from "./remote.js";
 
 const MAX_LOADS = 4;
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -18,7 +19,7 @@ const DOWNLOAD_SECONDS = 20;
 const PRUNE_DAYS = 45;
 const MEMO = 1000;
 const NOT_A_PICTURE = "Not a picture Herdr can show (PNG, JPEG, GIF, WebP, BMP, SVG)";
-const ON_ANOTHER_MACHINE = "Pictures on another machine aren't shown yet";
+const TOO_MANY_BYTES = "Over 25 MB: too big to show";
 const SPINNER = "mods/potion/spinner.svg";
 
 const why = e => String(e?.message ?? e);
@@ -30,7 +31,7 @@ const result = (state, more) => ({ state, path: null, width: 0, height: 0, error
 const pending = () => result("pending");
 const failure = error => result("error", { error });
 
-const identityOf = source => (source.kind === "file" ? `file:${source.path}` : source.kind === "web" ? `web:${source.url}` : `data:${hash(source.url)}`);
+const identityOf = source => (source.kind === "file" ? `file:${source.machine ?? ""}:${source.path}` : source.kind === "web" ? `web:${source.url}` : `data:${hash(source.url)}`);
 const notFound = e => e?.code === "ENOENT" || /ENOENT|no such file/i.test(why(e));
 const unescape = text => {
   try { return decodeURIComponent(text); } catch { return text; }
@@ -63,7 +64,7 @@ async function prune() {
 
 export class Images {
   constructor() {
-    this.sources = new Map(); // `${file}\0${src}` -> { source, id }, as pictureSource and identityOf tell
+    this.sources = new Map(); // `${machine}\0${file}\0${src}` -> { source, id }, as pictureSource and identityOf tell
     this.entries = new Map(); // id -> { id, source, result }: what get() answers, settled or not
     this.queue = []; // entries waiting for one of the MAX_LOADS places
     this.running = 0;
@@ -77,12 +78,12 @@ export class Images {
     this.onChange?.(cx);
   }
 
-  sourceOf(src, file) {
-    const key = `${file}\0${src}`;
+  sourceOf(src, file, machine) {
+    const key = `${machine ?? ""}\0${file}\0${src}`;
     let known = this.sources.get(key);
     if (!known) {
       if (this.sources.size >= MEMO) this.sources.clear();
-      const source = pictureSource(src, file);
+      const source = { ...pictureSource(src, file), machine };
       known = { source, id: source.kind === "none" ? null : identityOf(source) };
       this.sources.set(key, known);
     }
@@ -90,11 +91,11 @@ export class Images {
   }
 
   // -> { state: "pending" | "ok" | "error", path, width, height, error }: `path` is the picture in the cache, relative to
-  // the app folder, for image(). Cheap: the view calls it for every picture whenever its blocks change.
-  get(src, file, { remote } = {}, cx) {
-    const { source, id } = this.sourceOf(src, file);
+  // the app folder, for image(). `machine`: the one `file` is on, null for this computer. Cheap: the view calls it for
+  // every picture whenever its blocks change.
+  get(src, file, { machine } = {}, cx) {
+    const { source, id } = this.sourceOf(src, file, machine);
     if (source.kind === "none") return failure(source.why);
-    if (source.kind === "file" && remote) return failure(ON_ANOTHER_MACHINE);
     const known = this.entries.get(id);
     if (known) return known.result;
     if (this.closed) return pending();
@@ -156,14 +157,19 @@ export class Images {
   }
 
   // -> { bytes } | { error }
-  fetchBytes({ kind, path, url }) {
-    if (kind === "file") return this.read(path);
+  fetchBytes({ kind, path, url, machine }) {
+    if (kind === "file") return this.read(path, machine);
     if (kind === "web") return this.download(url);
     return { bytes: dataBytes(url) };
   }
 
-  async read(path) {
-    try { return { bytes: await fs.readFile(path) }; } catch (e) { return { error: notFound(e) ? "Not found" : `Can't read it: ${why(e)}` }; }
+  async read(path, machine) {
+    try {
+      return { bytes: machine ? await readBytes(path, machine, MAX_BYTES) : await fs.readFile(path) };
+    } catch (e) {
+      if (e instanceof TooBig) return { error: TOO_MANY_BYTES };
+      return { error: notFound(e) ? "Not found" : `Can't read it: ${why(e)}` };
+    }
   }
 
   // curl writes into the cache folder, as fetch() gives no body bytes; the file is read and removed.
@@ -185,7 +191,7 @@ export class Images {
   }
 
   async keep(bytes) {
-    if (bytes.length > MAX_BYTES) return failure("Over 25 MB: too big to show");
+    if (bytes.length > MAX_BYTES) return failure(TOO_MANY_BYTES);
     const size = sniffImage(bytes);
     if (!size) return failure(NOT_A_PICTURE);
     if (size.width * size.height > MAX_PIXELS) return failure(`Too big to show (${size.width} × ${size.height} px)`);

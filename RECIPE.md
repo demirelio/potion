@@ -75,8 +75,8 @@ else `JetBrains Mono`). Colors here are theme names.
     tall as its tallest. Until loaded, a 40 px box (`surface`, 1 px `border`, rounded 8, 12.5 px `muted`) with a
     spinning 14 px spinner and "Loading picture…"; one that can't be shown, the same box with `<name>: <reason>`
     (`Not found`, `Not a picture Herdr can show (PNG, JPEG, GIF, WebP, BMP, SVG)`, `Over 25 MB: too big to show`,
-    `Too big to show (W × H px)`, `Over 10 MB`, `Timed out`, `Web pictures need curl`, `Pictures on another machine
-    aren't shown yet`). A picked picture has a 2 px `accent` ring 3 px outside it, rounded 6; a commented one a 2 px
+    `Too big to show (W × H px)`, `Over 10 MB`, `Timed out`, `Web pictures need curl`,
+    `Can't read it: <the error>`). A picked picture has a 2 px `accent` ring 3 px outside it, rounded 6; a commented one a 2 px
     frame inside its edge in the highlight colour (the deep colour while its comment is active).
   - **Diagrams**: a frame, rounded 8, clipped, in fixed colours, not the theme's: a `#020817` canvas with a grid of
     `#151924` dots 30 px apart that moves with the picture, a 1 px `#1e293b` edge, the picture drawn in Mermaid's
@@ -345,8 +345,11 @@ press on one goes no further, so the text under it keeps its selection.
   page last read, sends the text in pieces of 30,000 UTF-16 units (`part`), and with the last (`done`) refuses when
   the checksum moved. A refusal is `Stale`, which becomes the Changed on disk question. Both write into the file with
   `cat >`. Its saves wait for 1 s without typing, one at a time. The picker creates a note there with
-  `mkdir -p` and a save expecting no file. Its pictures are not shown, except web ones, and none is copied there:
-  Image and Change picture open the address box, and a drop says so.
+  `mkdir -p` and a save expecting no file. Its pictures are read there by `readBytes` in `remote.js`: a script that
+  refuses a missing file, one over 25 MB and what is no file, else answers the file's `cksum` and 5 MiB of it from `dd`
+  as `base64`, which stays under `exec`'s 8 MiB. A bigger picture takes one call a piece, and a `cksum` that moved
+  between two is an error. They are read once, when first drawn. None is copied there: Image and Change picture open
+  the address box, and a drop says so.
 - **Commands.** `potion.save`, `potion.toggle`, `potion.reading`, `potion.markdown` and `potion.focus` reach a shown
   pane.
 
@@ -505,14 +508,14 @@ press on one goes no further, so the text under it keeps its selection.
   slices; 2,000 or 1,000 listed files; 30 recent files; 200 remembered views; 1,000 cells a grid; columns 64 to 360 px
   until dragged, never under 64; 25 MB and 50 megapixels a picture, 10 MB and 20 s a download; 4 pictures loading at
   once; 8 diagrams a batch, 25 s a run; frames zoom to 200 %.
-- **Not built:** syntax colours; the pictures of a file on another machine but web ones, and adding pictures to one;
+- **Not built:** syntax colours; adding pictures to a file on another machine;
   selecting from the middle of one block to the middle of another (whole blocks only, else the
   Markdown view); drag handles; jumping to `#anchor` links; footnotes (a reference stays text); drawing an HTML `<img>`
   or a reference-style image as a picture (an icon and its alt text); a `<span>`'s colour in blocks Herdr's markdown
   view draws; CriticMarkup suggestions (`{++ ++}`, `{-- --}`, `{~~ ~> ~~}`, shown as written); the picture dialog off
   macOS. Input methods that compose characters may misbehave with Enter and around formatted words.
-- **Assumes** `git` or `find` and `sh` on the space's machine; `curl` for web pictures; macOS for the picture dialog
-  (`osascript`); `node` for the key merge and the renderer.
+- **Assumes** `git` or `find` and `sh` on the space's machine, and `base64` there for its pictures; `curl` for web
+  pictures; macOS for the picture dialog (`osascript`); `node` for the key merge and the renderer.
 
 ## Done when
 
