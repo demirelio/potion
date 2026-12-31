@@ -1,11 +1,12 @@
 // Derived from Herdr Power Tools, Copyright 2026 Stefano Ginella, under the Apache License 2.0 (see
-// THIRD_PARTY_NOTICES.md): packages/file-editor/mods/file-editor/remote.js at 78672204bd33, changed to add create()
-// and a one-call save (`once`) for a text and an expected text of one piece each.
+// THIRD_PARTY_NOTICES.md): packages/file-editor/mods/file-editor/remote.js at 78672204bd33, changed to add create(),
+// readBytes() and a one-call save (`once`) for a text and an expected text of one piece each.
 //
 // Herdr's writeTextFile writes on this computer only, so the text goes to the other machine as arguments of a shell
 // script, run with `sh` through `exec(..., { on })`. Nothing is installed there: the script travels with every call.
 // POSIX sh can't hold the file between the check and the write: a change landing in that instant is lost.
 import { exec } from "herdr";
+import { Buffer } from "buffer";
 import { dirname } from "./lib.js";
 
 const STALE_EXIT = 17;
@@ -110,4 +111,43 @@ export async function create(path, on) {
   const made = await exec("mkdir", ["-p", dirname(path)], { on, timeout: TIMEOUT });
   if (made.code !== 0) throw new Error(made.stderr.trim() || "The folder can't be made");
   await write(path, on, "", null);
+}
+
+const MISSING_EXIT = 44, TOO_BIG_EXIT = 45;
+const BLOCK = 1024 * 1024;
+// Herdr's exec answers at most 8 MiB of text, so bytes come as base64, a third longer, and its line ends.
+const BLOCKS_A_READ = 5;
+const READ_SCRIPT = [
+  "file=$1 skip=$2 limit=$3",
+  `[ -e "$file" ] || exit ${MISSING_EXIT}`,
+  '[ -f "$file" ] || { echo "Not a file" >&2; exit 1; }',
+  '[ -r "$file" ] || { echo "Permission denied" >&2; exit 1; }',
+  'size=$(wc -c < "$file") || exit 1',
+  `[ $size -le "$limit" ] || exit ${TOO_BIG_EXIT}`,
+  'cksum < "$file" || exit 1',
+  `dd bs=${BLOCK} skip="$skip" count=${BLOCKS_A_READ} < "$file" 2>/dev/null | base64`,
+].join("\n");
+
+export class TooBig extends Error {
+  constructor() { super("The file is too big"); }
+}
+
+// The bytes of the file at `path` on the machine `on`. Throws TooBig when they are more than `limit`, an Error with the
+// code ENOENT when there is no file, as readFile does, and an Error when it can't be read.
+export async function readBytes(path, on, limit) {
+  const parts = [];
+  let sum = null, size = 0, got = 0;
+  do {
+    const r = await exec("sh", ["-c", READ_SCRIPT, "sh", path, String(parts.length * BLOCKS_A_READ), String(limit)], { on, timeout: TIMEOUT });
+    if (r.code === MISSING_EXIT) throw Object.assign(new Error("No such file"), { code: "ENOENT" });
+    if (r.code === TOO_BIG_EXIT) throw new TooBig();
+    if (r.code !== 0) throw new Error(r.stderr.trim() || "The file can't be read");
+    const br = r.stdout.indexOf("\n"), now = r.stdout.slice(0, br), part = Buffer.from(r.stdout.slice(br + 1), "base64");
+    sum ??= now;
+    size = Number(sum.split(" ")[1]);
+    got += part.length;
+    parts.push(part);
+    if (now !== sum || got !== Math.min(size, parts.length * BLOCKS_A_READ * BLOCK)) throw new Error("It changed while it was being read");
+  } while (got < size);
+  return parts.length === 1 ? parts[0] : Buffer.concat(parts);
 }

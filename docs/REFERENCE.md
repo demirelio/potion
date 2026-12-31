@@ -188,7 +188,8 @@ gives way to the pane's header, which shows the same file name and toggle.
   2,000), or outside a repository `find` up to 5 folders deep without `node_modules`, `.git`, hidden folders,
   `Library` and `.cache` (at most 1,000), on the machine of the space. Creating a file runs `mkdir -p` for the folders
   in its name (on another machine, for its folder always). On another machine a save runs `sh` with a script that
-  uses only `cksum`, `cat`, `printf`, `rm` and the shell's own tests: nothing is installed there. `curl` downloads the https pictures a file names, and once each time Herdr starts `find` deletes the
+  uses only `cksum`, `cat`, `printf`, `rm` and the shell's own tests, and a picture is read with one that uses `wc`,
+  `cksum`, `dd` and `base64`: nothing is installed there. `curl` downloads the https pictures a file names, and once each time Herdr starts `find` deletes the
   files of the picture cache older than 45 days. `sh` starts `osascript` in the background to show the file dialog for
   pictures (macOS), because Herdr stops a command after 30 s and a dialog can stay open longer; the mod waits for it
   by checking, every 0.3 s, for the files `osascript` writes into the picture cache folder (`pick-*`, deleted once
@@ -630,7 +631,7 @@ too (see **Pictures in text** below).
 - **Addresses:** a path relative to the markdown file, an absolute path or a `file://` address, an `https://`
   address, and `data:image/…` (base64 or percent-encoded). `http://` and every other scheme are never fetched: they
   show an error box. Web pictures are downloaded with `curl` when the file opens (https only, redirects too, 10 MB at
-  most, 20 s). The pictures of a file on another machine aren't shown yet, except the ones from the web.
+  most, 20 s). In a file on another machine a path is read on that machine, and the picture is shown as one here is.
 - **Formats:** PNG, JPEG, GIF, WebP, BMP and SVG, told by the file's bytes, not its name. A file over 25 MB or a
   picture over 50 megapixels shows an error box.
 - **Size:** a picture keeps its own size, shrunk to the width of the text when it is wider, never enlarged. Pictures

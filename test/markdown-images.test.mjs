@@ -13,7 +13,7 @@ const { hash } = await import("../mods/potion/lib.js");
 
 const IMAGES = "/home/user/.config/herdr-app/data/potion/images";
 const DOC = "/n/docs/a.md", DIR = "/n/docs";
-const LOCAL = { remote: null };
+const LOCAL = { machine: null }, DEVBOX = { machine: "devbox" };
 const PENDING = { state: "pending", path: null, width: 0, height: 0, error: null };
 const DONE = { code: 0, stdout: "", stderr: "" };
 const CURL = ["-sSfL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", "--max-filesize", "10485760", "-o"];
@@ -184,19 +184,44 @@ test("an address that is no picture address is an error at once, with no work an
   assert.deepEqual([calls.exec.length, log.readFile.length, log.writeFile.length, log.mkdir.length, changes.length, cx.notified, cx.timers.length], [0, 0, 0, 0, 0, 0, 0]);
 });
 
-test("a picture on another machine is an error at once and is not read; its https pictures load", async () => {
-  files.set(`${DIR}/pic.png`, png(4, 4));
-  serve(svg(5, 5));
+const readsThere = () => calls.exec.filter(c => c.options?.on);
+const answersThere = answer => { state.exec = async (command, args, options) => (options?.on ? answer(args[3]) : DONE); };
+const cksumLine = (picture, sum = 1) => `${sum} ${picture.length}\n`;
+const sent = picture => ({ ...DONE, stdout: `${cksumLine(picture)}${Buffer.from(picture).toString("base64")}\n` });
+
+test("a picture on another machine is read there and cached here, apart from the file at the same path on this computer", async () => {
+  const there = png(40, 30), here = png(4, 4);
+  files.set(`${DIR}/pic.png`, here);
+  answersThere(() => sent(there));
   const { cx, images, changes } = mount();
-  assert.deepEqual(images.get("pic.png", DOC, { remote: "devbox" }, cx), failed("Pictures on another machine aren't shown yet"));
-  assert.deepEqual(images.get("/abs/pic.png", DOC, { remote: "devbox" }, cx), failed("Pictures on another machine aren't shown yet"));
-  assert.deepEqual([calls.exec.length, log.readFile.length, changes.length], [0, 0, 0]);
-  images.get(SHIELD, DOC, { remote: "devbox" }, cx);
+  assert.deepEqual(images.get("pic.png", DOC, DEVBOX, cx), PENDING);
   await flush();
-  assert.equal(images.get(SHIELD, DOC, { remote: "devbox" }, cx).state, "ok");
+  assert.deepEqual(readsThere().map(c => [c.options.on, c.args[3]]), [["devbox", `${DIR}/pic.png`]]);
+  assert.deepEqual(log.readFile, [], "this computer's file of that name is not read");
+  assert.deepEqual(images.get("pic.png", DOC, DEVBOX, cx), okAt(there, "png", 40, 30));
+  assert.deepEqual([...files.get(`${IMAGES}/${sha(there)}.png`)], [...there]);
+  assert.equal(changes.length, 1);
   images.get("pic.png", DOC, LOCAL, cx);
   await flush();
-  assert.equal(images.get("pic.png", DOC, LOCAL, cx).state, "ok", "the same file on this machine is not held back by the remote answer");
+  assert.deepEqual(images.get("pic.png", DOC, LOCAL, cx), okAt(here, "png", 4, 4));
+  assert.equal(readsThere().length, 1, "asking again reads nothing there");
+});
+
+test("a picture on another machine that can't be shown says why", async () => {
+  const cases = [
+    [() => ({ ...DONE, code: 44 }), "Not found"],
+    [() => ({ ...DONE, code: 45 }), "Over 25 MB: too big to show"],
+    [() => ({ ...DONE, code: 1, stderr: "Permission denied\n" }), "Can't read it: Permission denied"],
+    [() => { throw new Error("devbox is unreachable"); }, "Can't read it: devbox is unreachable"],
+    [() => sent(bytes("just words")), NOT_A_PICTURE],
+  ];
+  for (const [answer, error] of cases) {
+    answersThere(answer);
+    const { cx, images } = mount();
+    images.get("pic.png", DOC, DEVBOX, cx);
+    await flush();
+    assert.deepEqual(images.get("pic.png", DOC, DEVBOX, cx), failed(error));
+  }
 });
 
 test("an https picture is downloaded with curl into the cache folder, read, and its .part removed", async () => {
@@ -214,7 +239,7 @@ test("an https picture is downloaded with curl into the cache folder, read, and 
   assert.deepEqual(images.get(SHIELD, DOC, LOCAL, cx), okAt(picture, "svg", 88, 20));
   assert.equal(files.get(`${IMAGES}/${sha(picture)}.svg`), picture);
   assert.equal(changes.length, 1);
-  images.get(SHIELD, "/other/doc.md", { remote: "devbox" }, cx);
+  images.get(SHIELD, "/other/doc.md", DEVBOX, cx);
   await flush();
   assert.equal(curls().length, 1, "the same address is downloaded once, whoever asks");
   assert.equal(log.mkdir.length, 1, "the folder was made before curl wrote into it");
@@ -527,7 +552,6 @@ test("find is not run for addresses that need no load", async () => {
   state.exec = async () => DONE;
   images.get("", DOC, LOCAL, cx);
   images.get("http://x.io/a.png", DOC, LOCAL, cx);
-  images.get("a.png", DOC, { remote: "devbox" }, cx);
   assert.deepEqual(calls.exec, []);
   images.get("missing.png", DOC, LOCAL, cx);
   await flush();

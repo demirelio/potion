@@ -82,7 +82,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ### Herdr Power Tools (Apache-2.0)
 
 `mods/potion/remote.js` is derived from `packages/file-editor/mods/file-editor/remote.js` of Herdr Power Tools
-(https://github.com/stefanoginella/herdr-powertools) at commit 78672204bd33. It is changed: `create()` and a one-call
+(https://github.com/stefanoginella/herdr-powertools) at commit 78672204bd33. It is changed: `create()`, `readBytes()` and a one-call
 save of a short text (`once`) were added, the script is written as a list of lines, and comments were cut. The attribution notice from Herdr Power Tools' `NOTICE`
 file:
 

@@ -1545,7 +1545,7 @@ export class Editor {
           const d = this.diagrams.get(b.source, cx);
           this.shown.set(b.key, d);
           if (d.state === "ok") this.good.set(b.key, d);
-        } else if (b.image) this.setPictures(b, p => this.images.get(p.src, this.file, { remote: this.remote }, cx));
+        } else if (b.image) this.setPictures(b, p => this.images.get(p.src, this.file, { machine: this.machine }, cx));
       }
     }
     for (let i = 0; i < blocks.length; i++) {

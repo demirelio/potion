@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { state, calls, reset } from "./mocks/herdr.mjs";
 
-const { write, create, pieces, Stale } = await import("../mods/potion/remote.js");
+const { write, create, pieces, readBytes, Stale, TooBig } = await import("../mods/potion/remote.js");
 
 const tmp = mkdtempSync(join(tmpdir(), "remote-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -200,6 +200,57 @@ test("a save cut off between two pieces (the machine went away) rejects as exec 
   assert.deepEqual(ops(), ["look", "part", "done", "drop"]);
   assert.equal(read(path), "old");
   assert.deepEqual(leftovers(), []);
+});
+
+const MIB = 1024 * 1024, READ_LIMIT = 25 * MIB, EXEC_OUTPUT = 8 * MIB, PIECE_READ = 5 * MIB;
+const everyByte = length => Buffer.from({ length }, (_, i) => (i * 31 + (i >> 8)) & 255);
+const bytesNote = (contents, name = "a picture's.png") => note(contents, name);
+
+for (const shell of SHELLS) {
+  test(`${shell}: readBytes gives a file's bytes as they are, in one call`, async () => {
+    state.exec = (command, args, options) => runHere(command === "sh" ? shell : command, args, options);
+    for (const length of [0, 1, 2, 3, 70000]) {
+      const contents = everyByte(length), before = calls.exec.length;
+      assert.ok(contents.equals(await readBytes(bytesNote(contents), ON, READ_LIMIT)), `${length} bytes`);
+      assert.deepEqual(calls.exec.slice(before).map(c => [c.command, c.options.on]), [["sh", ON]]);
+    }
+  });
+}
+
+test("readBytes reads a big file in pieces whose base64, with a line end every 76 characters, fits one exec answer", async () => {
+  for (const [length, reads] of [[PIECE_READ, 1], [PIECE_READ + 1, 2], [2 * PIECE_READ + 12345, 3]]) {
+    const contents = everyByte(length), before = calls.exec.length;
+    assert.ok(contents.equals(await readBytes(bytesNote(contents), ON, READ_LIMIT)), `${length} bytes`);
+    assert.equal(calls.exec.length - before, reads, `${length} bytes`);
+  }
+  const wrapped = Math.ceil(PIECE_READ / 3) * 4 * (77 / 76);
+  assert.ok(wrapped + 100 < EXEC_OUTPUT);
+});
+
+test("readBytes of a file over the limit is TooBig and sends none of it; one of exactly the limit is read", async () => {
+  const path = bytesNote(everyByte(1001)), answers = [];
+  state.exec = async (...call) => { const r = await runHere(...call); answers.push(r.stdout); return r; };
+  await assert.rejects(readBytes(path, ON, 1000), TooBig);
+  assert.deepEqual(answers, [""]);
+  assert.equal((await readBytes(path, ON, 1001)).length, 1001);
+});
+
+test("readBytes of a missing file has the code readFile gives; a folder and a locked file say what they are", async () => {
+  await assert.rejects(readBytes(join(folder, "gone.png"), ON, READ_LIMIT), { code: "ENOENT" });
+  await assert.rejects(readBytes(folder, ON, READ_LIMIT), { message: "Not a file" });
+  const locked = bytesNote("x", "locked.png");
+  chmodSync(locked, 0);
+  await assert.rejects(readBytes(locked, ON, READ_LIMIT), { message: "Permission denied" });
+});
+
+test("readBytes never joins pieces of two versions of a file", async () => {
+  const path = bytesNote(everyByte(PIECE_READ + 10));
+  state.exec = async (...call) => {
+    const r = await runHere(...call);
+    writeFileSync(path, Buffer.alloc(PIECE_READ + 10, 7));
+    return r;
+  };
+  await assert.rejects(readBytes(path, ON, READ_LIMIT), /changed while it was being read/);
 });
 
 test("create makes the missing folders there, then an empty file", async () => {
